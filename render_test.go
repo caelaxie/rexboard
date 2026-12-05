@@ -301,3 +301,166 @@ func BenchmarkFullFrame1600x900(b *testing.B) {
 		}
 	}
 }
+
+func sampleBoard200Elements() Board {
+	b := NewBoard()
+	b.Elements = make([]Element, 0, 200)
+	shapeTypes := [4]string{"rectangle", "ellipse", "diamond", "rectangle"}
+	seed := int64(1000)
+
+	for row := 0; row < 8; row++ {
+		for col := 0; col < 8; col++ {
+			idx := row*8 + col
+			kind := shapeTypes[idx%len(shapeTypes)]
+			stroke := PaletteColors[idx%len(PaletteColors)]
+			x := 28.0 + float64(col)*192.0
+			y := 20.0 + float64(row)*106.0
+
+			shape := NewElement(kind, x, y, stroke)
+			shape.ID = "node-" + itoa2(idx)
+			shape.Seed = seed
+			seed++
+			shape.Width = 124
+			shape.Height = 54
+			switch idx % 3 {
+			case 0:
+				shape.BackgroundColor = FillColorForStroke(stroke)
+				shape.FillStyle = "hachure"
+			case 1:
+				shape.BackgroundColor = FillColorForStroke(stroke)
+				shape.FillStyle = "solid"
+			default:
+				if kind == "diamond" {
+					shape.StrokeStyle = "dashed"
+				}
+			}
+			b.Elements = append(b.Elements, shape)
+
+			lbl := NewElement("text", x+16, y+16, stroke)
+			lbl.ID = "lbl-" + itoa2(idx)
+			lbl.Seed = seed
+			seed++
+			lbl.Text = "svc-" + itoa2(idx)
+			lbl.FontSize = 16
+			lbl.ContainerID = shape.ID
+			b.Elements = append(b.Elements, lbl)
+		}
+	}
+
+	for row := 0; row < 8; row++ {
+		for col := 0; col < 7; col++ {
+			srcIdx := row*8 + col
+			dstIdx := srcIdx + 1
+			sx := 28.0 + float64(col)*192.0 + 124.0
+			sy := 20.0 + float64(row)*106.0 + 27.0
+			arr := NewElement("arrow", sx, sy, PaletteColors[(row+col)%len(PaletteColors)])
+			arr.ID = "arr-" + itoa2(row*7+col)
+			arr.Seed = seed
+			seed++
+			arr.Points = []Point{{X: 0, Y: 0}, {X: 68, Y: 0}}
+			arr.StartBinding = &Binding{ElementID: "node-" + itoa2(srcIdx), Gap: 4}
+			arr.EndBinding = &Binding{ElementID: "node-" + itoa2(dstIdx), Gap: 4}
+			b.Elements = append(b.Elements, arr)
+		}
+	}
+
+	for i := 0; i < 8; i++ {
+		ln := NewElement("line", 28.0+float64(i)*192.0+62.0, 78.0, "#9c36b5")
+		ln.ID = "lin-" + itoa2(i)
+		ln.Seed = seed
+		seed++
+		ln.StrokeStyle = "dashed"
+		ln.Points = []Point{{X: 0, Y: 0}, {X: 0, Y: 44}}
+		b.Elements = append(b.Elements, ln)
+	}
+
+	for i := 0; i < 4; i++ {
+		pen := NewElement("freedraw", 60.0+float64(i)*380.0, 868.0, "#e03131")
+		pen.ID = "pen-" + itoa2(i)
+		pen.Seed = seed
+		seed++
+		pen.Points = []Point{
+			{X: 0, Y: 0},
+			{X: 24, Y: -8},
+			{X: 52, Y: 6},
+			{X: 84, Y: -5},
+			{X: 116, Y: 4},
+			{X: 144, Y: -2},
+		}
+		b.Elements = append(b.Elements, pen)
+	}
+
+	for i := 0; i < 4; i++ {
+		note := NewElement("text", 220.0+float64(i)*360.0, 858.0, "#1e1e1e")
+		note.ID = "note-" + itoa2(i)
+		note.Seed = seed
+		seed++
+		note.Text = "cluster-" + itoa2(i) + "\nhealthy"
+		note.FontSize = 14
+		b.Elements = append(b.Elements, note)
+	}
+
+	for idx := 0; idx < 64; idx++ {
+		b.RecenterLabel("node-" + itoa2(idx))
+	}
+	b.Relink()
+	return b
+}
+
+func itoa2(n int) string {
+	return string([]byte{'0' + byte((n/10)%10), '0' + byte(n%10)})
+}
+
+func TestSampleBoard200ElementsCount(t *testing.T) {
+	b := sampleBoard200Elements()
+	if got := b.ActiveCount(); got != 200 {
+		t.Fatalf("expected 200 active elements, got %d", got)
+	}
+}
+
+func BenchmarkRender200Elements1600x900(b *testing.B) {
+	board := sampleBoard200Elements()
+	var renderer CanvasRenderer
+	theme := DarkTheme()
+	view := DefaultView()
+	overlay := RenderOverlay{
+		Selected:         map[string]bool{"node-00": true},
+		SingleSelectedID: "node-00",
+	}
+	renderer.Render(board, view, theme, 1600, 900, overlay)
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		img := renderer.Render(board, view, theme, 1600, 900, overlay)
+		if len(img.Pix) != 1600*900*4 {
+			b.Fatalf("unexpected pix size %d", len(img.Pix))
+		}
+	}
+}
+
+func BenchmarkFullFrame200Elements1600x900(b *testing.B) {
+	board := sampleBoard200Elements()
+	var renderer CanvasRenderer
+	var presenter KittyPresenter
+	app := NewApp("/tmp/bench200.excalidraw", board, "")
+	app.Cols, app.Rows = 200, 57
+	app.Selected["node-00"] = true
+	overlay := app.BuildOverlay()
+
+	var sink bytes.Buffer
+	scr := newTestTerminalScreen(&sink)
+	img := renderer.Render(board, app.View, app.Theme, 1600, 900, overlay)
+	_ = PresentFrame(scr, &presenter, app, img)
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		sink.Reset()
+		img := renderer.Render(board, app.View, app.Theme, 1600, 900, overlay)
+		if err := PresentFrame(scr, &presenter, app, img); err != nil {
+			b.Fatal(err)
+		}
+		if sink.Len() == 0 {
+			b.Fatal("empty frame")
+		}
+	}
+}
