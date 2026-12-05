@@ -32,6 +32,20 @@ func TestDirsAddsClaudeOnlyWhenClaudeIsSetUp(t *testing.T) {
 	}
 }
 
+func TestDirsAddsAntigravityOnlyWhenGeminiIsSetUp(t *testing.T) {
+	home := t.TempDir()
+	if got := Dirs(home, noEnv); len(got) != 1 {
+		t.Fatalf("without ~/.gemini, want only the shared dir, got %v", got)
+	}
+	if err := os.Mkdir(filepath.Join(home, ".gemini"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(home, ".gemini", "config", "skills", "rexboard")
+	if got := Dirs(home, noEnv); len(got) != 2 || got[1] != want {
+		t.Fatalf("with ~/.gemini, want %s too, got %v", want, got)
+	}
+}
+
 func TestInstallIsIdempotentAndUninstallRemovesOnlyItsOwnFiles(t *testing.T) {
 	ours := filepath.Join(t.TempDir(), "rexboard")
 	report := strings.Join(Install([]string{ours}, false), "\n")

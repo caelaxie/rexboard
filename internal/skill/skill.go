@@ -17,18 +17,28 @@ var content string
 const marker = `Installed by "rexboard skill install"`
 
 // Dirs returns the skill directories to manage: the shared ~/.agents/skills
-// that most agents read, plus Claude Code's, which does not read the shared one,
-// when Claude Code is set up on this machine.
+// that most agents read, plus the global dirs of agents that do not read it,
+// each only when that agent is set up on this machine. Claude Code reads
+// $CLAUDE_CONFIG_DIR/skills. The Antigravity App, CLI, and IDE all read
+// ~/.gemini/config/skills.
 func Dirs(home string, getenv func(string) string) []string {
 	dirs := []string{filepath.Join(home, ".agents", "skills", "rexboard")}
 	claude := getenv("CLAUDE_CONFIG_DIR")
 	if claude == "" {
 		claude = filepath.Join(home, ".claude")
 	}
-	if info, err := os.Stat(claude); err == nil && info.IsDir() {
+	if isDir(claude) {
 		dirs = append(dirs, filepath.Join(claude, "skills", "rexboard"))
 	}
+	if gemini := filepath.Join(home, ".gemini"); isDir(gemini) {
+		dirs = append(dirs, filepath.Join(gemini, "config", "skills", "rexboard"))
+	}
 	return dirs
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // Install writes SKILL.md into each dir. A SKILL.md that rexboard did not
