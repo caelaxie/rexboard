@@ -35,3 +35,10 @@ Imports only point down: `tui` uses `render` and `agent`, and both use `board`.
 - Test behavior: feed `uv.Event`s to the app and assert on the board, the mode, or rendered pixels.
 - Comment only hidden constraints.
 - Check UI changes live in a background Rex split (`rex split --focus=false`, then `rex capture`), and close the block afterward.
+
+## Releases
+
+- Use Conventional Commits on `main`.
+- `release-please` opens a release PR from `main`. When you merge that PR, `release-please` tags `vX.Y.Z` and GoReleaser attaches `darwin` and `linux` binaries.
+- `rexboard --version` reads Go build info. Never add `-X` ldflags.
+- Never edit `CHANGELOG.md` or `.release-please-manifest.json` by hand.
