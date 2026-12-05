@@ -1,4 +1,5 @@
-package main
+// Package tui runs the interactive Ultraviolet whiteboard session and Kitty graphics presenter.
+package tui
 
 import (
 	"errors"
@@ -10,6 +11,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/caelaxie/rexboard/internal/agent"
+	"github.com/caelaxie/rexboard/internal/board"
+	"github.com/caelaxie/rexboard/internal/render"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	xterm "github.com/charmbracelet/x/term"
@@ -17,7 +21,7 @@ import (
 
 const requestCellSizeSeq = "\x1b[16t"
 
-func RunTUI(absPath string, agentBlock string) error {
+func Run(absPath string, agentBlock string) error {
 	if !xterm.IsTerminal(os.Stdin.Fd()) || !xterm.IsTerminal(os.Stdout.Fd()) {
 		return errors.New("rexboard interactive mode requires a TTY (use `rexboard open` or `rexboard export`)")
 	}
@@ -25,7 +29,7 @@ func RunTUI(absPath string, agentBlock string) error {
 	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
 		return fmt.Errorf("create board directory: %w", err)
 	}
-	board, err := LoadBoard(absPath)
+	b, err := board.Load(absPath)
 	if err != nil {
 		return fmt.Errorf("load board %s: %w", absPath, err)
 	}
@@ -34,10 +38,10 @@ func RunTUI(absPath string, agentBlock string) error {
 	signal.Notify(sigTermCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigTermCh)
 
-	return runSession(uv.DefaultConsole(), absPath, board, agentBlock, sigTermCh)
+	return runSession(uv.DefaultConsole(), absPath, b, agentBlock, sigTermCh)
 }
 
-func runSession(con uv.Console, absPath string, board Board, agentBlock string, sigTermCh <-chan os.Signal) error {
+func runSession(con uv.Console, absPath string, b board.Board, agentBlock string, sigTermCh <-chan os.Signal) error {
 	term := uv.NewTerminal(con, nil)
 	scr := term.Screen()
 
@@ -62,11 +66,11 @@ func runSession(con uv.Console, absPath string, board Board, agentBlock string, 
 	scr.SetMouseEncoding(uv.MouseEncodingSGR)
 	scr.EnableBracketedPaste()
 	scr.SetKeyboardEnhancements(&uv.KeyboardEnhancements{DisambiguateEscapeCodes: true})
-	scr.SetWindowTitle(sanitizeOSC(BoardTitle(absPath)))
+	scr.SetWindowTitle(sanitizeOSC(agent.BoardTitle(absPath)))
 	scr.SetSynchronizedUpdates(true)
 	_, _ = scr.WriteString(ansi.RequestBackgroundColor + requestCellSizeSeq)
 
-	app := NewApp(absPath, board, agentBlock)
+	app := NewApp(absPath, b, agentBlock)
 	if ws, err := term.GetWinsize(); err == nil && ws != nil {
 		if ws.Col > 0 && ws.Row > 0 {
 			app.HandleEvent(uv.WindowSizeEvent{Width: int(ws.Col), Height: int(ws.Row)})
@@ -79,12 +83,12 @@ func runSession(con uv.Console, absPath string, board Board, agentBlock string, 
 	if app.Board.ActiveCount() > 0 {
 		cw, ch := app.CanvasPixelSize()
 		vis := app.View.VisibleWorld(cw, ch)
-		if b, ok := app.Board.Bounds(); ok && !b.Intersects(vis) {
+		if bounds, ok := app.Board.Bounds(); ok && !bounds.Intersects(vis) {
 			app.FitView()
 		}
 	}
 
-	var renderer CanvasRenderer
+	var renderer render.CanvasRenderer
 	var presenter KittyPresenter
 
 	renderFrame := func() error {

@@ -1,4 +1,4 @@
-// CLI entrypoint for interactive whiteboard, default path resolution, Rex pane opening, and PNG export.
+// Command rexboard runs the interactive whiteboard, resolves board paths, opens Rex panes, and exports PNGs.
 package main
 
 import (
@@ -7,6 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/caelaxie/rexboard/internal/agent"
+	"github.com/caelaxie/rexboard/internal/board"
+	"github.com/caelaxie/rexboard/internal/render"
+	"github.com/caelaxie/rexboard/internal/tui"
 )
 
 const usageText = `Usage:
@@ -61,7 +66,7 @@ func cmdPath(args []string) error {
 		}
 		dir = cwd
 	}
-	p, err := DefaultBoardPath(dir)
+	p, err := board.DefaultPath(dir)
 	if err != nil {
 		return err
 	}
@@ -81,7 +86,7 @@ func cmdOpen(args []string) error {
 	if len(args) == 1 {
 		fileArg = args[0]
 	}
-	absPath, err := ResolveBoardPath(fileArg)
+	absPath, err := board.ResolvePath(fileArg)
 	if err != nil {
 		return err
 	}
@@ -92,7 +97,7 @@ func cmdOpen(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := OpenBoardInRex(absPath, selfExe); err != nil {
+	if err := agent.OpenBoardInRex(absPath, selfExe); err != nil {
 		return err
 	}
 	fmt.Println(absPath)
@@ -103,7 +108,7 @@ func cmdGuide(args []string) error {
 	if len(args) > 0 {
 		return errors.New("usage: rexboard guide")
 	}
-	fmt.Print(AgentGuide())
+	fmt.Print(agent.Guide())
 	return nil
 }
 
@@ -120,11 +125,11 @@ func cmdExport(args []string) error {
 	if err != nil {
 		return err
 	}
-	board, err := ParseBoard(data)
+	b, err := board.Parse(data)
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", inPath, err)
 	}
-	return ExportPNG(board, outPath)
+	return render.ExportPNG(b, outPath)
 }
 
 func cmdInteractive(args []string) error {
@@ -161,9 +166,9 @@ func cmdInteractive(args []string) error {
 	if len(positional) == 1 {
 		fileArg = positional[0]
 	}
-	absPath, err := ResolveBoardPath(fileArg)
+	absPath, err := board.ResolvePath(fileArg)
 	if err != nil {
 		return err
 	}
-	return RunTUI(absPath, agentBlock)
+	return tui.Run(absPath, agentBlock)
 }

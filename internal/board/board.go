@@ -1,5 +1,5 @@
-// Excalidraw board model, JSON persistence with unknown-field preservation, geometry, and bindings.
-package main
+// Package board models Excalidraw boards, JSON persistence, geometry, bindings, and file paths.
+package board
 
 import (
 	"bytes"
@@ -492,7 +492,7 @@ func (e Element) MarshalJSON() ([]byte, error) {
 
 	width, height := e.Width, e.Height
 	if e.IsLinear() && len(e.Points) > 0 {
-		ext := pointsExtent(e.Points)
+		ext := PointsExtent(e.Points)
 		width = ext.Width()
 		height = ext.Height()
 	} else if e.Type == "text" && (width <= 0 || height <= 0) {
@@ -586,7 +586,7 @@ func (e Element) Frame() Rect {
 		if len(e.Points) == 0 {
 			return Rect{X0: e.X, Y0: e.Y, X1: e.X, Y1: e.Y}
 		}
-		ext := pointsExtent(e.Points)
+		ext := PointsExtent(e.Points)
 		return Rect{
 			X0: e.X + ext.X0,
 			Y0: e.Y + ext.Y0,
@@ -624,7 +624,7 @@ func (e Element) Bounds() Rect {
 		Point{X: f.X1, Y: f.Y1}.Rotate(c, e.Angle),
 		Point{X: f.X0, Y: f.Y1}.Rotate(c, e.Angle),
 	}
-	return pointsExtent(corners[:])
+	return PointsExtent(corners[:])
 }
 
 func (e Element) LocalPolygon() []Point {
@@ -696,7 +696,7 @@ func (e *Element) SetWorldPoints(world []Point) {
 	for i, p := range world {
 		e.Points[i] = p.Sub(first)
 	}
-	ext := pointsExtent(e.Points)
+	ext := PointsExtent(e.Points)
 	e.Width = ext.Width()
 	e.Height = ext.Height()
 	e.Angle = 0
@@ -793,7 +793,7 @@ func (e *Element) Stretch(from, to Rect) {
 			e.Points[i].X *= sx
 			e.Points[i].Y *= sy
 		}
-		ext := pointsExtent(e.Points)
+		ext := PointsExtent(e.Points)
 		e.Width = ext.Width()
 		e.Height = ext.Height()
 		return
@@ -816,7 +816,7 @@ type Board struct {
 	raw      map[string]json.RawMessage
 }
 
-func NewBoard() Board {
+func New() Board {
 	return Board{
 		Elements: []Element{},
 		raw:      map[string]json.RawMessage{},
@@ -837,7 +837,7 @@ func (b Board) Clone() Board {
 	return out
 }
 
-func ParseBoard(data []byte) (Board, error) {
+func Parse(data []byte) (Board, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return Board{}, ErrEmptyFile
 	}
@@ -881,19 +881,19 @@ func ParseBoard(data []byte) (Board, error) {
 	}, nil
 }
 
-func LoadBoard(path string) (Board, error) {
+func Load(path string) (Board, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return NewBoard(), nil
+			return New(), nil
 		}
 		return Board{}, err
 	}
-	board, err := ParseBoard(data)
+	b, err := Parse(data)
 	if errors.Is(err, ErrEmptyFile) {
-		return NewBoard(), nil
+		return New(), nil
 	}
-	return board, err
+	return b, err
 }
 
 func (b Board) MarshalJSON() ([]byte, error) {
@@ -968,7 +968,7 @@ func (b Board) Save(path string) error {
 	return nil
 }
 
-func BoardsEqual(a, b Board) bool {
+func Equal(a, b Board) bool {
 	aj, errA := json.Marshal(a)
 	bj, errB := json.Marshal(b)
 	if errA != nil || errB != nil {
@@ -1089,11 +1089,11 @@ func (b *Board) AttachArrowEnds(arrowIdx int, slack float64) {
 			}
 		}
 	}
-	b.snapArrowToBindings(arrowIdx)
+	b.SnapArrowToBindings(arrowIdx)
 	b.Relink()
 }
 
-func (b *Board) snapArrowToBindings(arrowIdx int) {
+func (b *Board) SnapArrowToBindings(arrowIdx int) {
 	el := &b.Elements[arrowIdx]
 	world := el.WorldPoints()
 	if len(world) < 2 {
@@ -1152,7 +1152,7 @@ func (b *Board) FollowBoundArrows(movedShapeIDs map[string]bool) {
 				continue
 			}
 		}
-		b.snapArrowToBindings(i)
+		b.SnapArrowToBindings(i)
 	}
 }
 
@@ -1301,7 +1301,7 @@ func pointInPolygon(p Point, poly []Point) bool {
 	return inside
 }
 
-func pointsExtent(pts []Point) Rect {
+func PointsExtent(pts []Point) Rect {
 	if len(pts) == 0 {
 		return Rect{}
 	}
@@ -1363,6 +1363,16 @@ func ensureFontFaceLocked(sz int) font.Face {
 	}
 	fontFaceCache[sz] = face
 	return face
+}
+
+func WithFontFace(size int, fn func(font.Face)) {
+	fontFaceMu.Lock()
+	defer fontFaceMu.Unlock()
+	face := ensureFontFaceLocked(size)
+	if face == nil {
+		return
+	}
+	fn(face)
 }
 
 func MeasureText(text string, fontSize float64) (float64, float64) {

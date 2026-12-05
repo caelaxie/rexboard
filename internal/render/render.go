@@ -1,4 +1,5 @@
-package main
+// Package render draws Excalidraw boards onto RGBA canvases and exports PNG images.
+package render
 
 import (
 	"bytes"
@@ -13,7 +14,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/caelaxie/rexboard/internal/board"
 	"github.com/fogleman/gg"
+	"golang.org/x/image/font"
 )
 
 var PaletteColors = [6]string{
@@ -188,32 +191,32 @@ func DefaultView() View {
 	return View{X: 0, Y: 0, Zoom: 1.0}
 }
 
-func (v View) ToScreen(p Point) Point {
+func (v View) ToScreen(p board.Point) board.Point {
 	z := v.Zoom
 	if z <= 0 {
 		z = 1.0
 	}
-	return Point{
+	return board.Point{
 		X: (p.X - v.X) * z,
 		Y: (p.Y - v.Y) * z,
 	}
 }
 
-func (v View) ToWorld(px, py float64) Point {
+func (v View) ToWorld(px, py float64) board.Point {
 	z := v.Zoom
 	if z <= 0 {
 		z = 1.0
 	}
-	return Point{
+	return board.Point{
 		X: v.X + px/z,
 		Y: v.Y + py/z,
 	}
 }
 
-func (v View) VisibleWorld(widthPx, heightPx int) Rect {
+func (v View) VisibleWorld(widthPx, heightPx int) board.Rect {
 	tl := v.ToWorld(0, 0)
 	br := v.ToWorld(float64(widthPx), float64(heightPx))
-	return RectAround(tl, br)
+	return board.RectAround(tl, br)
 }
 
 type Handle int
@@ -230,30 +233,30 @@ const (
 	HandleW
 )
 
-func ResizeHandles(r Rect) [8]struct {
+func ResizeHandles(r board.Rect) [8]struct {
 	Handle Handle
-	Point  Point
+	Point  board.Point
 } {
 	cx, cy := (r.X0+r.X1)/2, (r.Y0+r.Y1)/2
 	return [8]struct {
 		Handle Handle
-		Point  Point
+		Point  board.Point
 	}{
-		{HandleNW, Point{X: r.X0, Y: r.Y0}},
-		{HandleN, Point{X: cx, Y: r.Y0}},
-		{HandleNE, Point{X: r.X1, Y: r.Y0}},
-		{HandleE, Point{X: r.X1, Y: cy}},
-		{HandleSE, Point{X: r.X1, Y: r.Y1}},
-		{HandleS, Point{X: cx, Y: r.Y1}},
-		{HandleSW, Point{X: r.X0, Y: r.Y1}},
-		{HandleW, Point{X: r.X0, Y: cy}},
+		{HandleNW, board.Point{X: r.X0, Y: r.Y0}},
+		{HandleN, board.Point{X: cx, Y: r.Y0}},
+		{HandleNE, board.Point{X: r.X1, Y: r.Y0}},
+		{HandleE, board.Point{X: r.X1, Y: cy}},
+		{HandleSE, board.Point{X: r.X1, Y: r.Y1}},
+		{HandleS, board.Point{X: cx, Y: r.Y1}},
+		{HandleSW, board.Point{X: r.X0, Y: r.Y1}},
+		{HandleW, board.Point{X: r.X0, Y: cy}},
 	}
 }
 
-type RenderOverlay struct {
+type Overlay struct {
 	Selected         map[string]bool
 	SingleSelectedID string
-	Marquee          *Rect
+	Marquee          *board.Rect
 	TypingTargetID   string
 	TypingBuffer     string
 	ShowHelp         bool
@@ -266,7 +269,7 @@ type CanvasRenderer struct {
 	h   int
 }
 
-func (r *CanvasRenderer) Render(board Board, view View, theme Theme, widthPx, heightPx int, overlay RenderOverlay) *image.RGBA {
+func (r *CanvasRenderer) Render(b board.Board, view View, theme Theme, widthPx, heightPx int, overlay Overlay) *image.RGBA {
 	if widthPx < 1 {
 		widthPx = 1
 	}
@@ -289,8 +292,8 @@ func (r *CanvasRenderer) Render(board Board, view View, theme Theme, widthPx, he
 	visible := view.VisibleWorld(widthPx, heightPx).Grow(64.0 / zoom)
 
 	typedContainerRendered := false
-	for i := range board.Elements {
-		el := &board.Elements[i]
+	for i := range b.Elements {
+		el := &b.Elements[i]
 		if el.IsDeleted {
 			continue
 		}
@@ -302,34 +305,34 @@ func (r *CanvasRenderer) Render(board Board, view View, theme Theme, widthPx, he
 		if !el.Bounds().Grow(32.0).Intersects(visible) {
 			continue
 		}
-		r.drawElement(board, el, view, theme, overlay)
+		r.drawElement(b, el, view, theme, overlay)
 		if overlay.TypingTargetID != "" && overlay.TypingTargetID == el.ID && el.IsAttachableShape() {
-			r.drawCenteredTextInShape(el, overlay.TypingBuffer+"|", DefaultFontSize, el.StrokeColor, view, theme)
+			r.drawCenteredTextInShape(el, overlay.TypingBuffer+"|", board.DefaultFontSize, el.StrokeColor, view, theme)
 			typedContainerRendered = true
 		}
 	}
 
 	if overlay.TypingTargetID != "" && !typedContainerRendered {
-		if idx := board.FindIndex(overlay.TypingTargetID); idx >= 0 {
-			target := &board.Elements[idx]
+		if idx := b.FindIndex(overlay.TypingTargetID); idx >= 0 {
+			target := &b.Elements[idx]
 			if target.Type == "text" {
 				if target.ContainerID != "" {
-					if cIdx := board.FindIndex(target.ContainerID); cIdx >= 0 {
-						r.drawCenteredTextInShape(&board.Elements[cIdx], overlay.TypingBuffer+"|", target.FontSize, target.StrokeColor, view, theme)
+					if cIdx := b.FindIndex(target.ContainerID); cIdx >= 0 {
+						r.drawCenteredTextInShape(&b.Elements[cIdx], overlay.TypingBuffer+"|", target.FontSize, target.StrokeColor, view, theme)
 					}
 				}
 			}
 		}
 	}
 
-	r.drawOverlay(board, view, theme, overlay)
+	r.drawOverlay(b, view, theme, overlay)
 	if overlay.ShowHelp {
 		r.drawHelpCard(theme, widthPx, heightPx)
 	}
 	return r.img
 }
 
-func (r *CanvasRenderer) drawElement(board Board, el *Element, view View, theme Theme, overlay RenderOverlay) {
+func (r *CanvasRenderer) drawElement(b board.Board, el *board.Element, view View, theme Theme, overlay Overlay) {
 	dc := r.dc
 	dc.SetDash()
 	dc.SetLineCapRound()
@@ -394,8 +397,8 @@ func (r *CanvasRenderer) drawElement(board Board, el *Element, view View, theme 
 			dc.MoveTo(sp0.X, sp0.Y)
 			for i := 1; i+1 < len(pts); i++ {
 				a := view.ToScreen(pts[i])
-				b := view.ToScreen(pts[i+1])
-				dc.QuadraticTo(a.X, a.Y, (a.X+b.X)/2, (a.Y+b.Y)/2)
+				pt := view.ToScreen(pts[i+1])
+				dc.QuadraticTo(a.X, a.Y, (a.X+pt.X)/2, (a.Y+pt.Y)/2)
 			}
 			last := view.ToScreen(pts[len(pts)-1])
 			dc.LineTo(last.X, last.Y)
@@ -412,8 +415,8 @@ func (r *CanvasRenderer) drawElement(board Board, el *Element, view View, theme 
 			return
 		}
 		if el.ContainerID != "" {
-			if cIdx := board.FindIndex(el.ContainerID); cIdx >= 0 {
-				r.drawCenteredTextInShape(&board.Elements[cIdx], text, el.FontSize, el.StrokeColor, view, theme)
+			if cIdx := b.FindIndex(el.ContainerID); cIdx >= 0 {
+				r.drawCenteredTextInShape(&b.Elements[cIdx], text, el.FontSize, el.StrokeColor, view, theme)
 				return
 			}
 		}
@@ -441,13 +444,13 @@ func (r *CanvasRenderer) drawElement(board Board, el *Element, view View, theme 
 	}
 }
 
-func shapeWorldOutline(el *Element, rng *wobbleRNG, rough float64) []Point {
+func shapeWorldOutline(el *board.Element, rng *wobbleRNG, rough float64) []board.Point {
 	if el.Type == "ellipse" {
 		f := el.Frame()
 		rx, ry := f.Width()/2, f.Height()/2
 		cx, cy := f.X0+rx, f.Y0+ry
 		const steps = 48
-		pts := make([]Point, steps+1)
+		pts := make([]board.Point, steps+1)
 		amp := min(max(rx, ry)*0.018, 2.2) * rough
 		p1 := rng.next() * math.Pi
 		p2 := rng.next() * math.Pi
@@ -459,7 +462,7 @@ func shapeWorldOutline(el *Element, rng *wobbleRNG, rough float64) []Point {
 		for i := 0; i < steps; i++ {
 			a := float64(i) / steps * 2 * math.Pi
 			dr := a1*math.Cos(a+p1) + a2*math.Cos(2*a+p2) + a3*math.Cos(3*a+p3)
-			p := Point{
+			p := board.Point{
 				X: cx + (rx+dr)*math.Cos(a),
 				Y: cy + (ry+dr)*math.Sin(a),
 			}
@@ -474,7 +477,7 @@ func shapeWorldOutline(el *Element, rng *wobbleRNG, rough float64) []Point {
 	return el.WorldPolygon()
 }
 
-func (r *CanvasRenderer) fillPolygon(poly []Point, el *Element, view View, theme Theme, opacity, lineW float64, rng *wobbleRNG, rough float64) {
+func (r *CanvasRenderer) fillPolygon(poly []board.Point, el *board.Element, view View, theme Theme, opacity, lineW float64, rng *wobbleRNG, rough float64) {
 	if len(poly) < 3 {
 		return
 	}
@@ -510,12 +513,12 @@ func (r *CanvasRenderer) fillPolygon(poly []Point, el *Element, view View, theme
 	}
 }
 
-func addHachureSegments(dc *gg.Context, poly []Point, angle, gap float64, view View, rng *wobbleRNG, rough float64) {
+func addHachureSegments(dc *gg.Context, poly []board.Point, angle, gap float64, view View, rng *wobbleRNG, rough float64) {
 	if len(poly) < 3 || gap <= 0 {
 		return
 	}
 	origin := poly[0]
-	rot := make([]Point, len(poly))
+	rot := make([]board.Point, len(poly))
 	minY, maxY := math.MaxFloat64, -math.MaxFloat64
 	for i, p := range poly {
 		rp := p.Rotate(origin, angle)
@@ -546,14 +549,14 @@ func addHachureSegments(dc *gg.Context, poly []Point, angle, gap float64, view V
 		}
 		sort.Float64s(xs)
 		for j := 0; j+1 < len(xs); j += 2 {
-			p0 := Point{X: xs[j], Y: y}.Rotate(origin, -angle)
-			p1 := Point{X: xs[j+1], Y: y}.Rotate(origin, -angle)
+			p0 := board.Point{X: xs[j], Y: y}.Rotate(origin, -angle)
+			p1 := board.Point{X: xs[j+1], Y: y}.Rotate(origin, -angle)
 			addBowedSegment(dc, p0, p1, view, rng, rough*0.7)
 		}
 	}
 }
 
-func addWobblyPath(dc *gg.Context, pts []Point, view View, rng *wobbleRNG, rough float64, bowedSegments bool) {
+func addWobblyPath(dc *gg.Context, pts []board.Point, view View, rng *wobbleRNG, rough float64, bowedSegments bool) {
 	if len(pts) < 2 {
 		return
 	}
@@ -571,18 +574,18 @@ func addWobblyPath(dc *gg.Context, pts []Point, view View, rng *wobbleRNG, rough
 	}
 }
 
-func addBowedSegment(dc *gg.Context, a, b Point, view View, rng *wobbleRNG, rough float64) {
+func addBowedSegment(dc *gg.Context, a, b board.Point, view View, rng *wobbleRNG, rough float64) {
 	length := a.Distance(b)
 	if length < 1e-6 {
 		return
 	}
 	jitter := min(rough*0.75, length*0.08)
-	ja := Point{X: a.X + rng.next()*jitter, Y: a.Y + rng.next()*jitter}
-	jb := Point{X: b.X + rng.next()*jitter, Y: b.Y + rng.next()*jitter}
+	ja := board.Point{X: a.X + rng.next()*jitter, Y: a.Y + rng.next()*jitter}
+	jb := board.Point{X: b.X + rng.next()*jitter, Y: b.Y + rng.next()*jitter}
 	bow := rough * min(0.6+length*0.012, 3.0)
 	nx, ny := (a.Y-b.Y)/length, (b.X-a.X)/length
 	off := rng.next() * bow
-	ctrl := Point{
+	ctrl := board.Point{
 		X: (a.X+b.X)/2 + nx*off,
 		Y: (a.Y+b.Y)/2 + ny*off,
 	}
@@ -593,12 +596,12 @@ func addBowedSegment(dc *gg.Context, a, b Point, view View, rng *wobbleRNG, roug
 	dc.QuadraticTo(sc.X, sc.Y, sb.X, sb.Y)
 }
 
-func (r *CanvasRenderer) drawArrowheads(el *Element, pts []Point, col color.RGBA, lineW float64, view View, rng *wobbleRNG, rough float64) {
+func (r *CanvasRenderer) drawArrowheads(el *board.Element, pts []board.Point, col color.RGBA, lineW float64, view View, rng *wobbleRNG, rough float64) {
 	dc := r.dc
 	dc.SetRGBA255(int(col.R), int(col.G), int(col.B), int(col.A))
 	dc.SetLineWidth(lineW)
 
-	drawHead := func(kind string, tip, from Point) {
+	drawHead := func(kind string, tip, from board.Point) {
 		if kind == "" || kind == "none" {
 			return
 		}
@@ -609,8 +612,8 @@ func (r *CanvasRenderer) drawArrowheads(el *Element, pts []Point, col color.RGBA
 		angle := math.Atan2(tip.Y-from.Y, tip.X-from.X)
 		back := angle + math.Pi
 		size := min(12.0+el.StrokeWidth*3.0, max(8.0, segLen*0.55))
-		along := func(a, d float64) Point {
-			return Point{X: tip.X + d*math.Cos(a), Y: tip.Y + d*math.Sin(a)}
+		along := func(a, d float64) board.Point {
+			return board.Point{X: tip.X + d*math.Cos(a), Y: tip.Y + d*math.Sin(a)}
 		}
 		switch kind {
 		case "triangle", "triangle_outline":
@@ -657,10 +660,10 @@ func (r *CanvasRenderer) drawArrowheads(el *Element, pts []Point, col color.RGBA
 	}
 }
 
-func (r *CanvasRenderer) drawStandaloneText(el *Element, text string, view View, theme Theme) {
+func (r *CanvasRenderer) drawStandaloneText(el *board.Element, text string, view View, theme Theme) {
 	fs := el.FontSize
 	if fs <= 0 {
-		fs = DefaultFontSize
+		fs = board.DefaultFontSize
 	}
 	col, ok := shadeColor(el.StrokeColor, theme, false, el.Opacity())
 	if !ok {
@@ -670,18 +673,18 @@ func (r *CanvasRenderer) drawStandaloneText(el *Element, text string, view View,
 	if screenFS < 4 {
 		return
 	}
-	pos := view.ToScreen(Point{X: el.X, Y: el.Y})
+	pos := view.ToScreen(board.Point{X: el.X, Y: el.Y})
 	c := view.ToScreen(el.Center())
 	r.drawLines(strings.Split(text, "\n"), pos.X, pos.Y, screenFS, col, false, c, el.Angle)
 }
 
-func (r *CanvasRenderer) drawCenteredTextInShape(shape *Element, text string, fontSize float64, strokeColor string, view View, theme Theme) {
+func (r *CanvasRenderer) drawCenteredTextInShape(shape *board.Element, text string, fontSize float64, strokeColor string, view View, theme Theme) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
 	fs := fontSize
 	if fs <= 0 {
-		fs = DefaultFontSize
+		fs = board.DefaultFontSize
 	}
 	col, ok := shadeColor(strokeColor, theme, false, shape.Opacity())
 	if !ok {
@@ -695,56 +698,50 @@ func (r *CanvasRenderer) drawCenteredTextInShape(shape *Element, text string, fo
 	r.drawLines(strings.Split(text, "\n"), c.X, c.Y, screenFS, col, true, c, shape.Angle)
 }
 
-func (r *CanvasRenderer) drawLines(lines []string, x, y, screenFontSize float64, col color.RGBA, centered bool, rotCenter Point, angle float64) {
-	fontFaceMu.Lock()
-	defer fontFaceMu.Unlock()
-
+func (r *CanvasRenderer) drawLines(lines []string, x, y, screenFontSize float64, col color.RGBA, centered bool, rotCenter board.Point, angle float64) {
 	sz := max(6, min(256, int(math.Round(screenFontSize))))
-	face := ensureFontFaceLocked(sz)
-	if face == nil {
-		return
-	}
-
-	dc := r.dc
-	dc.Push()
-	if angle != 0 {
-		dc.RotateAbout(angle, rotCenter.X, rotCenter.Y)
-	}
-	dc.SetFontFace(face)
-	dc.SetRGBA255(int(col.R), int(col.G), int(col.B), int(col.A))
-
-	lineStep := float64(sz) * LineLeading
-	if centered {
-		totalH := float64(len(lines)) * lineStep
-		startY := y - totalH/2 + float64(sz)*0.82
-		for i, line := range lines {
-			dc.DrawStringAnchored(line, x, startY+float64(i)*lineStep, 0.5, 0)
+	board.WithFontFace(sz, func(face font.Face) {
+		dc := r.dc
+		dc.Push()
+		if angle != 0 {
+			dc.RotateAbout(angle, rotCenter.X, rotCenter.Y)
 		}
-	} else {
-		baseY := y + float64(sz)*0.88
-		for i, line := range lines {
-			dc.DrawString(line, x, baseY+float64(i)*lineStep)
+		dc.SetFontFace(face)
+		dc.SetRGBA255(int(col.R), int(col.G), int(col.B), int(col.A))
+
+		lineStep := float64(sz) * board.LineLeading
+		if centered {
+			totalH := float64(len(lines)) * lineStep
+			startY := y - totalH/2 + float64(sz)*0.82
+			for i, line := range lines {
+				dc.DrawStringAnchored(line, x, startY+float64(i)*lineStep, 0.5, 0)
+			}
+		} else {
+			baseY := y + float64(sz)*0.88
+			for i, line := range lines {
+				dc.DrawString(line, x, baseY+float64(i)*lineStep)
+			}
 		}
-	}
-	dc.Pop()
+		dc.Pop()
+	})
 }
 
-func (r *CanvasRenderer) drawOverlay(board Board, view View, theme Theme, overlay RenderOverlay) {
+func (r *CanvasRenderer) drawOverlay(b board.Board, view View, theme Theme, overlay Overlay) {
 	dc := r.dc
 	acc := theme.Accent
 
 	for id := range overlay.Selected {
-		idx := board.FindIndex(id)
+		idx := b.FindIndex(id)
 		if idx < 0 {
 			continue
 		}
-		el := &board.Elements[idx]
+		el := &b.Elements[idx]
 		if el.ContainerID != "" {
 			continue
 		}
-		b := el.Bounds().Grow(4.0 / max(view.Zoom, 0.1))
-		tl := view.ToScreen(Point{X: b.X0, Y: b.Y0})
-		br := view.ToScreen(Point{X: b.X1, Y: b.Y1})
+		bounds := el.Bounds().Grow(4.0 / max(view.Zoom, 0.1))
+		tl := view.ToScreen(board.Point{X: bounds.X0, Y: bounds.Y0})
+		br := view.ToScreen(board.Point{X: bounds.X1, Y: bounds.Y1})
 		dc.SetRGBA255(int(acc.R), int(acc.G), int(acc.B), 210)
 		dc.SetLineWidth(1.5)
 		dc.SetDash(5, 4)
@@ -754,10 +751,10 @@ func (r *CanvasRenderer) drawOverlay(board Board, view View, theme Theme, overla
 	}
 
 	if overlay.SingleSelectedID != "" {
-		if idx := board.FindIndex(overlay.SingleSelectedID); idx >= 0 {
-			el := &board.Elements[idx]
-			b := el.Bounds()
-			for _, h := range ResizeHandles(b) {
+		if idx := b.FindIndex(overlay.SingleSelectedID); idx >= 0 {
+			el := &b.Elements[idx]
+			bounds := el.Bounds()
+			for _, h := range ResizeHandles(bounds) {
 				sp := view.ToScreen(h.Point)
 				const hs = 7.0
 				dc.SetRGBA255(int(theme.Paper.R), int(theme.Paper.G), int(theme.Paper.B), 255)
@@ -772,8 +769,8 @@ func (r *CanvasRenderer) drawOverlay(board Board, view View, theme Theme, overla
 	}
 
 	if overlay.Marquee != nil {
-		tl := view.ToScreen(Point{X: overlay.Marquee.X0, Y: overlay.Marquee.Y0})
-		br := view.ToScreen(Point{X: overlay.Marquee.X1, Y: overlay.Marquee.Y1})
+		tl := view.ToScreen(board.Point{X: overlay.Marquee.X0, Y: overlay.Marquee.Y0})
+		br := view.ToScreen(board.Point{X: overlay.Marquee.X1, Y: overlay.Marquee.Y1})
 		w, h := br.X-tl.X, br.Y-tl.Y
 		dc.SetRGBA255(int(acc.R), int(acc.G), int(acc.B), 38)
 		dc.DrawRectangle(tl.X, tl.Y, w, h)
@@ -813,7 +810,7 @@ func (r *CanvasRenderer) drawHelpCard(theme Theme, widthPx, heightPx int) {
 	dc.DrawRoundedRectangle(x0, y0, cardW, cardH, 8)
 	dc.Stroke()
 
-	r.drawLines(helpLines, x0+18, y0+14, 14, theme.Ink, false, Point{}, 0)
+	r.drawLines(helpLines, x0+18, y0+14, 14, theme.Ink, false, board.Point{}, 0)
 }
 
 func applyDash(dc *gg.Context, style string, lineW float64) {
@@ -856,12 +853,12 @@ func fillRGBA(img *image.RGBA, c color.RGBA) {
 	}
 }
 
-func RenderExportImage(board Board) *image.RGBA {
-	bounds, ok := board.Bounds()
+func RenderExportImage(b board.Board) *image.RGBA {
+	bounds, ok := b.Bounds()
 	const margin = 40.0
 	var renderer CanvasRenderer
 	if !ok {
-		return renderer.Render(board, DefaultView(), LightTheme(), 640, 400, RenderOverlay{})
+		return renderer.Render(b, DefaultView(), LightTheme(), 640, 400, Overlay{})
 	}
 	worldW := max(bounds.Width()+margin*2, 120.0)
 	worldH := max(bounds.Height()+margin*2, 80.0)
@@ -877,11 +874,11 @@ func RenderExportImage(board Board) *image.RGBA {
 		Y:    bounds.Y0 - margin,
 		Zoom: zoom,
 	}
-	return renderer.Render(board, view, LightTheme(), w, h, RenderOverlay{})
+	return renderer.Render(b, view, LightTheme(), w, h, Overlay{})
 }
 
-func ExportPNG(board Board, outPath string) error {
-	img := RenderExportImage(board)
+func ExportPNG(b board.Board, outPath string) error {
+	img := RenderExportImage(b)
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
 		return fmt.Errorf("encode png: %w", err)

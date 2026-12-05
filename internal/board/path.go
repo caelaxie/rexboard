@@ -1,5 +1,4 @@
-// Default board file path resolution from git repository and worktree state.
-package main
+package board
 
 import (
 	"fmt"
@@ -9,15 +8,15 @@ import (
 	"strings"
 )
 
-func DefaultBoardPath(dir string) (string, error) {
+func DefaultPath(dir string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return "", fmt.Errorf("cannot determine home directory: %w", err)
 	}
-	return defaultBoardPathWithHome(dir, home)
+	return defaultPathWithHome(dir, home)
 }
 
-func defaultBoardPathWithHome(dir, home string) (string, error) {
+func defaultPathWithHome(dir, home string) (string, error) {
 	if dir == "" {
 		var err error
 		dir, err = os.Getwd()
@@ -46,9 +45,9 @@ func defaultBoardPathWithHome(dir, home string) (string, error) {
 	return filepath.Join(home, ".rexade", "boards", "scratch", base+".excalidraw"), nil
 }
 
-func ResolveBoardPath(fileArg string) (string, error) {
+func ResolvePath(fileArg string) (string, error) {
 	if fileArg == "" {
-		return DefaultBoardPath("")
+		return DefaultPath("")
 	}
 	if strings.HasPrefix(fileArg, "~/") {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {

@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"bytes"
@@ -11,13 +11,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caelaxie/rexboard/internal/agent"
+	"github.com/caelaxie/rexboard/internal/board"
+	"github.com/caelaxie/rexboard/internal/render"
 	uv "github.com/charmbracelet/ultraviolet"
 	xterm "github.com/charmbracelet/x/term"
 )
 
 func TestUVMouseEventsDriveDrawingStatusBarIgnorePanAndWheel(t *testing.T) {
 	dir := t.TempDir()
-	app := NewApp(filepath.Join(dir, "mouse.excalidraw"), NewBoard(), "")
+	app := NewApp(filepath.Join(dir, "mouse.excalidraw"), board.New(), "")
 
 	app.HandleEvent(keyRune('r'))
 	if redraw, _ := app.HandleEvent(uv.MouseClickEvent{X: 10, Y: app.Rows - 1, Button: uv.MouseLeft}); redraw {
@@ -51,7 +54,7 @@ func TestUVMouseEventsDriveDrawingStatusBarIgnorePanAndWheel(t *testing.T) {
 
 func TestUVKeyPasteBackgroundAndGeometryEventsUpdateAppBehavior(t *testing.T) {
 	dir := t.TempDir()
-	app := NewApp(filepath.Join(dir, "events.excalidraw"), NewBoard(), "")
+	app := NewApp(filepath.Join(dir, "events.excalidraw"), board.New(), "")
 
 	app.HandleEvent(uv.BackgroundColorEvent{Color: color.RGBA{R: 0xf8, G: 0xf9, B: 0xfa, A: 0xff}})
 	if app.Theme.IsDark {
@@ -117,9 +120,9 @@ func TestUVKeyPasteBackgroundAndGeometryEventsUpdateAppBehavior(t *testing.T) {
 	}
 
 	var asked string
-	app.DeliverFn = func(prompt string, _ string) DeliveryResult {
+	app.DeliverFn = func(prompt string, _ string) agent.DeliveryResult {
 		asked = prompt
-		return DeliveryResult{Delivered: true, Status: "Sent question."}
+		return agent.DeliveryResult{Status: "Sent question."}
 	}
 	app.HandleEvent(keyRune('@'))
 	app.HandleEvent(uv.PasteEvent{Content: "why\nis this slow?"})
@@ -195,7 +198,7 @@ func TestRunSessionDecodesWireInputRendersSynchronizedFramesAndCleansUp(t *testi
 
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- runSession(con, boardPath, NewBoard(), "", sigCh)
+		errCh <- runSession(con, boardPath, board.New(), "", sigCh)
 	}()
 
 	deadline := time.Now().Add(3 * time.Second)
@@ -230,9 +233,9 @@ func TestRunSessionDecodesWireInputRendersSynchronizedFramesAndCleansUp(t *testi
 		t.Fatal("runSession did not exit after 'q'")
 	}
 
-	loaded, err := LoadBoard(boardPath)
+	loaded, err := board.Load(boardPath)
 	if err != nil {
-		t.Fatalf("LoadBoard: %v", err)
+		t.Fatalf("Load: %v", err)
 	}
 	if loaded.ActiveCount() != 2 {
 		t.Fatalf("expected rectangle + bound label (2 elements) on disk, got %d", loaded.ActiveCount())
@@ -265,10 +268,10 @@ func TestRunSessionDecodesWireInputRendersSynchronizedFramesAndCleansUp(t *testi
 }
 
 func TestNewAppMatchesRexMerinoLightBeforeTerminalReportsBackground(t *testing.T) {
-	app := NewApp(filepath.Join(t.TempDir(), "theme.excalidraw"), NewBoard(), "")
+	app := NewApp(filepath.Join(t.TempDir(), "theme.excalidraw"), board.New(), "")
 
-	var renderer CanvasRenderer
-	img := renderer.Render(app.Board, app.View, app.Theme, 40, 20, RenderOverlay{})
+	var renderer render.CanvasRenderer
+	img := renderer.Render(app.Board, app.View, app.Theme, 40, 20, render.Overlay{})
 	if got := img.RGBAAt(5, 5); got != (color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}) {
 		t.Fatalf("expected Merino Light white paper, got %+v", got)
 	}

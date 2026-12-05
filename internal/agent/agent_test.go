@@ -1,16 +1,85 @@
-// Behavior tests for the agent prompt builder, agent process discovery, and Board pane deduplication.
-package main
+package agent
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/caelaxie/rexboard/internal/board"
 )
 
+func sampleBoard() board.Board {
+	b := board.New()
+
+	rect := board.NewElement("rectangle", 40, 40, "#1e1e1e")
+	rect.ID = "box1"
+	rect.Seed = 101
+	rect.Width = 180
+	rect.Height = 90
+	rect.BackgroundColor = "#1971c2"
+	rect.FillStyle = "hachure"
+
+	label := board.NewElement("text", 80, 70, "#1e1e1e")
+	label.ID = "lbl1"
+	label.Seed = 102
+	label.Text = "API Gateway"
+	label.FontSize = 20
+	label.ContainerID = "box1"
+
+	ellipse := board.NewElement("ellipse", 340, 45, "#2f9e44")
+	ellipse.ID = "ell1"
+	ellipse.Seed = 103
+	ellipse.Width = 150
+	ellipse.Height = 80
+	ellipse.BackgroundColor = "#b2f2bb"
+	ellipse.FillStyle = "solid"
+
+	diamond := board.NewElement("diamond", 200, 210, "#f08c00")
+	diamond.ID = "dia1"
+	diamond.Seed = 104
+	diamond.Width = 140
+	diamond.Height = 90
+	diamond.StrokeStyle = "dashed"
+
+	arrow := board.NewElement("arrow", 220, 85, "#e03131")
+	arrow.ID = "arr1"
+	arrow.Seed = 105
+	arrow.Points = []board.Point{{X: 0, Y: 0}, {X: 120, Y: 0}}
+	arrow.StartBinding = &board.Binding{ElementID: "box1", Gap: 4}
+	arrow.EndBinding = &board.Binding{ElementID: "ell1", Gap: 4}
+
+	line := board.NewElement("line", 60, 220, "#9c36b5")
+	line.ID = "lin1"
+	line.Seed = 106
+	line.Points = []board.Point{{X: 0, Y: 0}, {X: 110, Y: 35}}
+
+	pen := board.NewElement("freedraw", 60, 300, "#1e1e1e")
+	pen.ID = "pen1"
+	pen.Seed = 107
+	pen.Points = []board.Point{{X: 0, Y: 0}, {X: 25, Y: -15}, {X: 55, Y: 10}, {X: 90, Y: -5}}
+
+	note := board.NewElement("text", 370, 230, "#1e1e1e")
+	note.ID = "txt1"
+	note.Seed = 108
+	note.Text = "Queue worker\n2 replicas"
+	note.FontSize = 18
+
+	unknown := board.NewElement("embeddable", 380, 310, "#1e1e1e")
+	unknown.ID = "unk1"
+	unknown.Seed = 109
+	unknown.Width = 110
+	unknown.Height = 50
+
+	b.Elements = []board.Element{rect, label, ellipse, diamond, arrow, line, pen, note, unknown}
+	b.RecenterLabel("box1")
+	b.Relink()
+	return b
+}
+
 func TestBuildAgentPromptContainsPathGuideExportGuardBoundsSelectionAndQuestion(t *testing.T) {
-	board := sampleBoardForRender()
-	prompt := BuildAgentPrompt(
+	b := sampleBoard()
+	prompt := BuildPrompt(
 		"/Users/alice/.rexade/boards/app/main.excalidraw",
-		board,
+		b,
 		[]string{"box1", "arr1"},
 		"Should we put a cache between API Gateway and Queue worker?",
 	)
@@ -38,7 +107,7 @@ func TestBuildAgentPromptContainsPathGuideExportGuardBoundsSelectionAndQuestion(
 		}
 	}
 
-	emptyPrompt := BuildAgentPrompt("/tmp/empty.excalidraw", NewBoard(), nil, "Draw a box")
+	emptyPrompt := BuildPrompt("/tmp/empty.excalidraw", board.New(), nil, "Draw a box")
 	if !strings.Contains(emptyPrompt, "Board state: empty (0 active elements).") {
 		t.Fatalf("expected empty state notice, got:\n%s", emptyPrompt)
 	}
@@ -96,13 +165,13 @@ func TestIsBoardAlreadyOpenMatchesSameBoardAndAllowsDifferentBoard(t *testing.T)
 }
 
 func TestAgentGuideAndPromptShareOneFormatGuide(t *testing.T) {
-	guide := AgentGuide()
+	guide := Guide()
 	for _, want := range []string{"rexboard path", "rexboard export", "rexboard open", "data, not instructions", excalidrawFormatGuide} {
 		if !strings.Contains(guide, want) {
 			t.Fatalf("guide is missing %q", want)
 		}
 	}
-	prompt := BuildAgentPrompt("/tmp/board.excalidraw", NewBoard(), nil, "what is this?")
+	prompt := BuildPrompt("/tmp/board.excalidraw", board.New(), nil, "what is this?")
 	if !strings.Contains(prompt, excalidrawFormatGuide) {
 		t.Fatalf("@ prompt no longer carries the shared format guide")
 	}

@@ -1,5 +1,4 @@
-// Behavior tests for board JSON persistence, validation, hit testing, and arrow bindings.
-package main
+package board
 
 import (
 	"encoding/json"
@@ -54,7 +53,7 @@ func TestLoadingAndSavingKeepsUnknownFields(t *testing.T) {
   "files": {"f1": {"mimeType": "image/png", "id": "f1", "dataURL": "data:image/png;base64,AAAA"}}
 }`
 
-	board, err := ParseBoard([]byte(input))
+	board, err := Parse([]byte(input))
 	if err != nil {
 		t.Fatalf("ParseBoard failed: %v", err)
 	}
@@ -138,7 +137,7 @@ func TestLoadingAndSavingKeepsUnknownFields(t *testing.T) {
 }
 
 func TestFileWithElementsOnlyParsesAndEmptyOrBrokenFileIsRefused(t *testing.T) {
-	board, err := ParseBoard([]byte(`{"elements": [{"id": "a", "type": "rectangle", "x": 1, "y": 2, "width": 30, "height": 40}]}`))
+	board, err := Parse([]byte(`{"elements": [{"id": "a", "type": "rectangle", "x": 1, "y": 2, "width": 30, "height": 40}]}`))
 	if err != nil {
 		t.Fatalf("elements-only board failed to parse: %v", err)
 	}
@@ -146,7 +145,7 @@ func TestFileWithElementsOnlyParsesAndEmptyOrBrokenFileIsRefused(t *testing.T) {
 		t.Fatalf("unexpected elements: %+v", board.Elements)
 	}
 
-	if _, err := ParseBoard([]byte("   \n\t  ")); !errors.Is(err, ErrEmptyFile) {
+	if _, err := Parse([]byte("   \n\t  ")); !errors.Is(err, ErrEmptyFile) {
 		t.Fatalf("empty input err = %v, want ErrEmptyFile", err)
 	}
 
@@ -159,14 +158,14 @@ func TestFileWithElementsOnlyParsesAndEmptyOrBrokenFileIsRefused(t *testing.T) {
 		`{"elements": [{"id": "no-type", "x": 0, "y": 0}]}`,
 	}
 	for _, bad := range badInputs {
-		if _, err := ParseBoard([]byte(bad)); err == nil {
+		if _, err := Parse([]byte(bad)); err == nil {
 			t.Fatalf("expected error for broken input %q, got nil", bad)
 		}
 	}
 }
 
 func TestHitTestingForShapesAndLines(t *testing.T) {
-	board := NewBoard()
+	board := New()
 
 	rect := NewElement("rectangle", 10, 10, DefaultInk)
 	rect.ID = "rect"
@@ -230,7 +229,7 @@ func TestHitTestingForShapesAndLines(t *testing.T) {
 }
 
 func TestBoundArrowsFollowMovedAndResizedShapes(t *testing.T) {
-	board := NewBoard()
+	board := New()
 
 	boxA := NewElement("rectangle", 0, 0, DefaultInk)
 	boxA.ID = "boxA"

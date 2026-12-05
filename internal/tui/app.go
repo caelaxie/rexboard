@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"errors"
@@ -12,6 +12,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/caelaxie/rexboard/internal/agent"
+	"github.com/caelaxie/rexboard/internal/board"
+	"github.com/caelaxie/rexboard/internal/render"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/ultraviolet/screen"
 )
@@ -73,7 +76,7 @@ type ModeTyping struct {
 	IsContainer  bool
 	OriginalText string
 	IsNew        bool
-	PreBoard     Board
+	PreBoard     board.Board
 	Buffer       string
 }
 
@@ -99,16 +102,16 @@ func (GestureIdle) isGesture() {}
 
 type GestureDrawing struct {
 	ElementID  string
-	StartWorld Point
-	PreBoard   Board
+	StartWorld board.Point
+	PreBoard   board.Board
 }
 
 func (GestureDrawing) isGesture() {}
 
 type GestureMoving struct {
-	StartWorld Point
-	LastWorld  Point
-	PreBoard   Board
+	StartWorld board.Point
+	LastWorld  board.Point
+	PreBoard   board.Board
 	Moved      bool
 }
 
@@ -116,18 +119,18 @@ func (GestureMoving) isGesture() {}
 
 type GestureResizing struct {
 	ElementID   string
-	Handle      Handle
-	OrigBounds  Rect
-	OrigElement Element
-	PreBoard    Board
+	Handle      render.Handle
+	OrigBounds  board.Rect
+	OrigElement board.Element
+	PreBoard    board.Board
 	Changed     bool
 }
 
 func (GestureResizing) isGesture() {}
 
 type GestureMarquee struct {
-	StartWorld    Point
-	CurWorld      Point
+	StartWorld    board.Point
+	CurWorld      board.Point
 	Additive      bool
 	BaseSelection map[string]bool
 }
@@ -137,13 +140,13 @@ func (GestureMarquee) isGesture() {}
 type GesturePanning struct {
 	StartPxX float64
 	StartPxY float64
-	OrigView View
+	OrigView render.View
 }
 
 func (GesturePanning) isGesture() {}
 
 type GestureErasing struct {
-	PreBoard   Board
+	PreBoard   board.Board
 	DeletedAny bool
 }
 
@@ -152,17 +155,17 @@ func (GestureErasing) isGesture() {}
 type App struct {
 	FilePath    string
 	AgentBlock  string
-	Board       Board
+	Board       board.Board
 	Tool        Tool
 	Mode        Mode
 	Gesture     Gesture
-	View        View
-	Theme       Theme
+	View        render.View
+	Theme       render.Theme
 	ActiveColor string
 	ActiveFill  string
 	Selected    map[string]bool
-	UndoStack   []Board
-	RedoStack   []Board
+	UndoStack   []board.Board
+	RedoStack   []board.Board
 	Status      string
 	Quit        bool
 
@@ -180,20 +183,20 @@ type App struct {
 	lastClickY    int
 
 	NowFn     func() time.Time
-	DeliverFn func(prompt string, forceBlock string) DeliveryResult
+	DeliverFn func(prompt string, forceBlock string) agent.DeliveryResult
 }
 
-func NewApp(absPath string, board Board, agentBlock string) *App {
+func NewApp(absPath string, b board.Board, agentBlock string) *App {
 	app := &App{
 		FilePath:    absPath,
 		AgentBlock:  agentBlock,
-		Board:       board,
+		Board:       b,
 		Tool:        ToolSelect,
 		Mode:        ModeNormal{},
 		Gesture:     GestureIdle{},
-		View:        DefaultView(),
-		Theme:       LightTheme(),
-		ActiveColor: PaletteColors[0],
+		View:        render.DefaultView(),
+		Theme:       render.LightTheme(),
+		ActiveColor: render.PaletteColors[0],
 		ActiveFill:  "",
 		Selected:    map[string]bool{},
 		Cols:        80,
@@ -201,7 +204,7 @@ func NewApp(absPath string, board Board, agentBlock string) *App {
 		CellW:       8,
 		CellH:       16,
 		NowFn:       time.Now,
-		DeliverFn:   DeliverToAgent,
+		DeliverFn:   agent.Deliver,
 	}
 	app.recordDiskStamp()
 	return app
@@ -221,7 +224,7 @@ func (a *App) CellToCanvasPx(x, y int) (float64, float64) {
 	return (float64(x) + 0.5) * cw, (float64(y) + 0.5) * ch
 }
 
-func (a *App) CellToWorld(x, y int) Point {
+func (a *App) CellToWorld(x, y int) board.Point {
 	px, py := a.CellToCanvasPx(x, y)
 	return a.View.ToWorld(px, py)
 }
@@ -252,13 +255,13 @@ func (a *App) SelectedIDList() []string {
 	return out
 }
 
-func (a *App) BuildOverlay() RenderOverlay {
-	ov := RenderOverlay{
+func (a *App) BuildOverlay() render.Overlay {
+	ov := render.Overlay{
 		Selected:         a.Selected,
 		SingleSelectedID: a.SingleSelectedID(),
 	}
 	if mq, ok := a.Gesture.(GestureMarquee); ok {
-		r := RectAround(mq.StartWorld, mq.CurWorld)
+		r := board.RectAround(mq.StartWorld, mq.CurWorld)
 		ov.Marquee = &r
 	}
 	if mt, ok := a.Mode.(ModeTyping); ok {
@@ -323,8 +326,8 @@ func (a *App) CheckDiskSync() bool {
 	if err != nil {
 		return false
 	}
-	parsed, err := ParseBoard(data)
-	if errors.Is(err, ErrEmptyFile) {
+	parsed, err := board.Parse(data)
+	if errors.Is(err, board.ErrEmptyFile) {
 		return false
 	}
 	a.hasDiskStamp = true
@@ -335,7 +338,7 @@ func (a *App) CheckDiskSync() bool {
 		a.Status = fmt.Sprintf("Invalid board JSON on disk (kept current board): %v", err)
 		return true
 	}
-	if BoardsEqual(a.Board, parsed) {
+	if board.Equal(a.Board, parsed) {
 		return false
 	}
 
@@ -347,10 +350,10 @@ func (a *App) CheckDiskSync() bool {
 	return true
 }
 
-func (a *App) pushUndo(snapshot Board) {
+func (a *App) pushUndo(snapshot board.Board) {
 	a.UndoStack = append(a.UndoStack, snapshot)
 	if len(a.UndoStack) > MaxUndoHistory {
-		a.UndoStack = append([]Board(nil), a.UndoStack[len(a.UndoStack)-MaxUndoHistory:]...)
+		a.UndoStack = append([]board.Board(nil), a.UndoStack[len(a.UndoStack)-MaxUndoHistory:]...)
 	}
 }
 
@@ -398,7 +401,7 @@ func (a *App) Redo() bool {
 func (a *App) FitView() {
 	bounds, ok := a.Board.Bounds()
 	if !ok {
-		a.View = DefaultView()
+		a.View = render.DefaultView()
 		return
 	}
 	cw, ch := a.CanvasPixelSize()
@@ -411,7 +414,7 @@ func (a *App) FitView() {
 	zoom = min(max(zoom, 0.1), 4.0)
 	cx := (bounds.X0 + bounds.X1) / 2
 	cy := (bounds.Y0 + bounds.Y1) / 2
-	a.View = View{
+	a.View = render.View{
 		X:    cx - float64(cw)/(2*zoom),
 		Y:    cy - float64(ch)/(2*zoom),
 		Zoom: zoom,
@@ -439,7 +442,7 @@ func (a *App) HandleEvent(ev uv.Event) (redraw bool, sideOutput string) {
 			return false, ""
 		}
 		r, g, b, _ := e.Color.RGBA()
-		next := ThemeFromBackground(uint8(r>>8), uint8(g>>8), uint8(b>>8))
+		next := render.ThemeFromBackground(uint8(r>>8), uint8(g>>8), uint8(b>>8))
 		if next == a.Theme {
 			return false, ""
 		}
@@ -638,11 +641,11 @@ func (a *App) commitTyping(m ModeTyping) {
 			if lIdx := a.Board.LabelIndex(shape.ID); lIdx >= 0 {
 				a.Board.Elements[lIdx].Text = trimmed
 			} else {
-				lbl := NewElement("text", shape.X, shape.Y, shape.StrokeColor)
+				lbl := board.NewElement("text", shape.X, shape.Y, shape.StrokeColor)
 				lbl.Text = trimmed
 				lbl.ContainerID = shape.ID
-				lbl.FontSize = DefaultFontSize
-				lbl.Width, lbl.Height = MeasureText(lbl.Text, lbl.FontSize)
+				lbl.FontSize = board.DefaultFontSize
+				lbl.Width, lbl.Height = board.MeasureText(lbl.Text, lbl.FontSize)
 				a.Board.Elements = append(a.Board.Elements, lbl)
 			}
 			a.Board.RecenterLabel(shape.ID)
@@ -685,10 +688,10 @@ func (a *App) commitTyping(m ModeTyping) {
 	el.Text = trimmed
 	fs := el.FontSize
 	if fs <= 0 {
-		fs = DefaultFontSize
+		fs = board.DefaultFontSize
 		el.FontSize = fs
 	}
-	el.Width, el.Height = MeasureText(el.Text, fs)
+	el.Width, el.Height = board.MeasureText(el.Text, fs)
 	if el.ContainerID != "" {
 		a.Board.RecenterLabel(el.ContainerID)
 	}
@@ -716,10 +719,10 @@ func (a *App) handleAskingKey(m ModeAsking, k uv.Key) (bool, string) {
 			a.Status = ""
 			return true, ""
 		}
-		prompt := BuildAgentPrompt(a.FilePath, a.Board, a.SelectedIDList(), q)
+		prompt := agent.BuildPrompt(a.FilePath, a.Board, a.SelectedIDList(), q)
 		deliver := a.DeliverFn
 		if deliver == nil {
-			deliver = DeliverToAgent
+			deliver = agent.Deliver
 		}
 		res := deliver(prompt, a.AgentBlock)
 		a.Status = res.Status
@@ -856,10 +859,10 @@ func (a *App) handleNormalKey(k uv.Key) bool {
 }
 
 func (a *App) applyColorIndex(idx int) bool {
-	if idx < 0 || idx >= len(PaletteColors) {
+	if idx < 0 || idx >= len(render.PaletteColors) {
 		return false
 	}
-	col := PaletteColors[idx]
+	col := render.PaletteColors[idx]
 	a.ActiveColor = col
 	a.Status = ""
 	if len(a.Selected) == 0 {
@@ -878,7 +881,7 @@ func (a *App) applyColorIndex(idx int) bool {
 				el.StrokeColor = col
 				changed = true
 			}
-			fillCol := FillColorForStroke(col)
+			fillCol := render.FillColorForStroke(col)
 			if el.BackgroundColor != "" && el.BackgroundColor != "transparent" && el.BackgroundColor != fillCol {
 				el.BackgroundColor = fillCol
 				changed = true
@@ -940,7 +943,7 @@ func (a *App) cycleFill() bool {
 			if col == "" {
 				col = a.ActiveColor
 			}
-			el.BackgroundColor = FillColorForStroke(col)
+			el.BackgroundColor = render.FillColorForStroke(col)
 			el.FillStyle = targetMode
 		}
 		changed = true
@@ -973,7 +976,7 @@ func (a *App) deleteSelection() bool {
 		}
 	}
 
-	kept := make([]Element, 0, len(a.Board.Elements))
+	kept := make([]board.Element, 0, len(a.Board.Elements))
 	removed := 0
 	for _, el := range a.Board.Elements {
 		if !el.IsDeleted && drop[el.ID] {
@@ -1049,11 +1052,11 @@ func (a *App) beginTypingOnElement(idx int) bool {
 	return false
 }
 
-func (a *App) beginStandaloneTextAt(world Point) bool {
+func (a *App) beginStandaloneTextAt(world board.Point) bool {
 	pre := a.Board.Clone()
-	txt := NewElement("text", world.X, world.Y-DefaultFontSize*0.5, a.ActiveColor)
-	txt.FontSize = DefaultFontSize
-	txt.Width, txt.Height = MeasureText("", DefaultFontSize)
+	txt := board.NewElement("text", world.X, world.Y-board.DefaultFontSize*0.5, a.ActiveColor)
+	txt.FontSize = board.DefaultFontSize
+	txt.Width, txt.Height = board.MeasureText("", board.DefaultFontSize)
 	a.Board.Elements = append(a.Board.Elements, txt)
 	a.Selected = map[string]bool{txt.ID: true}
 	a.Tool = ToolSelect
@@ -1184,7 +1187,7 @@ func (a *App) handleMousePress(m uv.Mouse) bool {
 				el := a.Board.Elements[sIdx]
 				b := el.Bounds()
 				handleSlack := 9.0 / max(a.View.Zoom, 0.2)
-				for _, h := range ResizeHandles(b) {
+				for _, h := range render.ResizeHandles(b) {
 					if world.Distance(h.Point) <= handleSlack {
 						a.Gesture = GestureResizing{
 							ElementID:   singleID,
@@ -1258,9 +1261,9 @@ func (a *App) handleMousePress(m uv.Mouse) bool {
 	case ToolRect, ToolEllipse, ToolDiamond, ToolArrow, ToolLine, ToolPen:
 		pre := a.Board.Clone()
 		elemType := toolElementType(a.Tool)
-		el := NewElement(elemType, world.X, world.Y, a.ActiveColor)
+		el := board.NewElement(elemType, world.X, world.Y, a.ActiveColor)
 		if el.IsAttachableShape() && a.ActiveFill != "" {
-			el.BackgroundColor = FillColorForStroke(a.ActiveColor)
+			el.BackgroundColor = render.FillColorForStroke(a.ActiveColor)
 			el.FillStyle = a.ActiveFill
 		}
 
@@ -1298,15 +1301,15 @@ func (a *App) handleMouseDrag(m uv.Mouse) bool {
 		el := &a.Board.Elements[idx]
 		switch el.Type {
 		case "rectangle", "ellipse", "diamond":
-			r := RectAround(g.StartWorld, world)
+			r := board.RectAround(g.StartWorld, world)
 			el.X = r.X0
 			el.Y = r.Y0
 			el.Width = r.Width()
 			el.Height = r.Height()
 		case "arrow", "line":
 			rel := world.Sub(g.StartWorld)
-			el.Points = []Point{{X: 0, Y: 0}, rel}
-			ext := pointsExtent(el.Points)
+			el.Points = []board.Point{{X: 0, Y: 0}, rel}
+			ext := board.PointsExtent(el.Points)
 			el.Width = ext.Width()
 			el.Height = ext.Height()
 		case "freedraw":
@@ -1314,7 +1317,7 @@ func (a *App) handleMouseDrag(m uv.Mouse) bool {
 			minStep := 2.0 / max(a.View.Zoom, 0.2)
 			if len(el.Points) == 0 || el.Points[len(el.Points)-1].Distance(rel) >= minStep {
 				el.Points = append(el.Points, rel)
-				ext := pointsExtent(el.Points)
+				ext := board.PointsExtent(el.Points)
 				el.Width = ext.Width()
 				el.Height = ext.Height()
 			}
@@ -1358,7 +1361,7 @@ func (a *App) handleMouseDrag(m uv.Mouse) bool {
 				startMoved := el.StartBinding != nil && movedShapes[el.StartBinding.ElementID]
 				endMoved := el.EndBinding != nil && movedShapes[el.EndBinding.ElementID]
 				if startMoved || endMoved {
-					a.Board.snapArrowToBindings(i)
+					a.Board.SnapArrowToBindings(i)
 				}
 			}
 		}
@@ -1387,7 +1390,7 @@ func (a *App) handleMouseDrag(m uv.Mouse) bool {
 	case GestureMarquee:
 		g.CurWorld = world
 		a.Gesture = g
-		box := RectAround(g.StartWorld, world)
+		box := board.RectAround(g.StartWorld, world)
 		sel := make(map[string]bool, len(g.BaseSelection))
 		for k := range g.BaseSelection {
 			sel[k] = true
@@ -1500,7 +1503,7 @@ func (a *App) handleMouseRelease(_ uv.Mouse) bool {
 	return false
 }
 
-func (a *App) topSelectableHit(world Point, slack float64) int {
+func (a *App) topSelectableHit(world board.Point, slack float64) int {
 	idx := a.Board.Hit(world, slack)
 	if idx < 0 {
 		return -1
@@ -1514,7 +1517,7 @@ func (a *App) topSelectableHit(world Point, slack float64) int {
 	return idx
 }
 
-func (a *App) eraseAt(world Point, slack float64, g *GestureErasing) bool {
+func (a *App) eraseAt(world board.Point, slack float64, g *GestureErasing) bool {
 	idx := a.topSelectableHit(world, slack)
 	if idx < 0 {
 		return false
@@ -1527,7 +1530,7 @@ func (a *App) eraseAt(world Point, slack float64, g *GestureErasing) bool {
 			drop[el.ID] = true
 		}
 	}
-	kept := make([]Element, 0, len(a.Board.Elements))
+	kept := make([]board.Element, 0, len(a.Board.Elements))
 	for _, el := range a.Board.Elements {
 		if !el.IsDeleted && drop[el.ID] {
 			delete(a.Selected, el.ID)
@@ -1540,27 +1543,27 @@ func (a *App) eraseAt(world Point, slack float64, g *GestureErasing) bool {
 	return true
 }
 
-func resizedRect(orig Rect, h Handle, cur Point) Rect {
+func resizedRect(orig board.Rect, h render.Handle, cur board.Point) board.Rect {
 	r := orig
 	switch h {
-	case HandleNW:
+	case render.HandleNW:
 		r.X0, r.Y0 = cur.X, cur.Y
-	case HandleN:
+	case render.HandleN:
 		r.Y0 = cur.Y
-	case HandleNE:
+	case render.HandleNE:
 		r.X1, r.Y0 = cur.X, cur.Y
-	case HandleE:
+	case render.HandleE:
 		r.X1 = cur.X
-	case HandleSE:
+	case render.HandleSE:
 		r.X1, r.Y1 = cur.X, cur.Y
-	case HandleS:
+	case render.HandleS:
 		r.Y1 = cur.Y
-	case HandleSW:
+	case render.HandleSW:
 		r.X0, r.Y1 = cur.X, cur.Y
-	case HandleW:
+	case render.HandleW:
 		r.X0 = cur.X
 	}
-	out := RectAround(Point{X: r.X0, Y: r.Y0}, Point{X: r.X1, Y: r.Y1})
+	out := board.RectAround(board.Point{X: r.X0, Y: r.Y0}, board.Point{X: r.X1, Y: r.Y1})
 	if out.Width() < 8 {
 		out.X1 = out.X0 + 8
 	}

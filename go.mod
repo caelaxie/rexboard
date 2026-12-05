@@ -1,4 +1,4 @@
-module rexboard
+module github.com/caelaxie/rexboard
 
 go 1.27.1
 

@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"os"
@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caelaxie/rexboard/internal/agent"
+	"github.com/caelaxie/rexboard/internal/board"
+	"github.com/caelaxie/rexboard/internal/render"
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
@@ -23,7 +26,7 @@ func typeString(app *App, s string) {
 func TestDrawRectangleTypeLabelAndUndoRedoPersistsToDisk(t *testing.T) {
 	dir := t.TempDir()
 	boardPath := filepath.Join(dir, "arch.excalidraw")
-	app := NewApp(boardPath, NewBoard(), "")
+	app := NewApp(boardPath, board.New(), "")
 
 	app.HandleEvent(keyRune('r'))
 	app.HandleEvent(uv.MouseClickEvent{X: 4, Y: 3, Button: uv.MouseLeft})
@@ -42,9 +45,9 @@ func TestDrawRectangleTypeLabelAndUndoRedoPersistsToDisk(t *testing.T) {
 	typeString(app, "Auth Service")
 	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEnter})
 
-	loaded, err := LoadBoard(boardPath)
+	loaded, err := board.Load(boardPath)
 	if err != nil {
-		t.Fatalf("LoadBoard after label: %v", err)
+		t.Fatalf("Load after label: %v", err)
 	}
 	lIdx := loaded.LabelIndex(rectID)
 	if lIdx < 0 || loaded.Elements[lIdx].Text != "Auth Service" {
@@ -68,12 +71,12 @@ func TestDrawRectangleTypeLabelAndUndoRedoPersistsToDisk(t *testing.T) {
 func TestLiveSyncDefersDuringGestureIgnoresEmptyHandlesBrokenAndPushesUndoCheckpoint(t *testing.T) {
 	dir := t.TempDir()
 	boardPath := filepath.Join(dir, "live.excalidraw")
-	initial := NewBoard()
-	box := NewElement("rectangle", 20, 20, "#1e1e1e")
+	initial := board.New()
+	box := board.NewElement("rectangle", 20, 20, "#1e1e1e")
 	box.ID = "human-box"
 	box.Width = 100
 	box.Height = 60
-	initial.Elements = []Element{box}
+	initial.Elements = []board.Element{box}
 	if err := initial.Save(boardPath); err != nil {
 		t.Fatalf("Save initial: %v", err)
 	}
@@ -85,7 +88,7 @@ func TestLiveSyncDefersDuringGestureIgnoresEmptyHandlesBrokenAndPushesUndoCheckp
 	app.HandleEvent(uv.MouseClickEvent{X: 19, Y: 4, Button: uv.MouseLeft})
 
 	extBoard := initial.Clone()
-	agentEll := NewElement("ellipse", 240, 40, "#2f9e44")
+	agentEll := board.NewElement("ellipse", 240, 40, "#2f9e44")
 	agentEll.ID = "agent-ellipse"
 	agentEll.Width = 120
 	agentEll.Height = 70
@@ -136,9 +139,9 @@ func TestLiveSyncDefersDuringGestureIgnoresEmptyHandlesBrokenAndPushesUndoCheckp
 	if app.Board.FindIndex("agent-ellipse") != -1 {
 		t.Fatalf("expected 'u' to undo external change")
 	}
-	reverted, err := LoadBoard(boardPath)
+	reverted, err := board.Load(boardPath)
 	if err != nil {
-		t.Fatalf("LoadBoard reverted: %v", err)
+		t.Fatalf("Load reverted: %v", err)
 	}
 	if reverted.FindIndex("agent-ellipse") != -1 || reverted.FindIndex("human-box") < 0 {
 		t.Fatalf("expected disk board reverted to human-box only")
@@ -146,12 +149,11 @@ func TestLiveSyncDefersDuringGestureIgnoresEmptyHandlesBrokenAndPushesUndoCheckp
 }
 
 func TestAskAgentCopiesToClipboardViaOSC52WhenNoAgentFound(t *testing.T) {
-	app := NewApp("/tmp/test-ask.excalidraw", NewBoard(), "")
+	app := NewApp("/tmp/test-ask.excalidraw", board.New(), "")
 	var gotPrompt string
-	app.DeliverFn = func(prompt string, forceBlock string) DeliveryResult {
+	app.DeliverFn = func(prompt string, forceBlock string) agent.DeliveryResult {
 		gotPrompt = prompt
-		return DeliveryResult{
-			Delivered:     false,
+		return agent.DeliveryResult{
 			CopyClipboard: true,
 			Status:        "0 agent panes found; copied prompt to clipboard.",
 		}
@@ -175,7 +177,7 @@ func TestAskAgentCopiesToClipboardViaOSC52WhenNoAgentFound(t *testing.T) {
 }
 
 func TestMouseMoveWithoutButtonDoesNotRedraw(t *testing.T) {
-	app := NewApp("/tmp/move.excalidraw", NewBoard(), "")
+	app := NewApp("/tmp/move.excalidraw", board.New(), "")
 	redraw, _ := app.HandleEvent(uv.MouseMotionEvent{X: 11, Y: 7, Button: uv.MouseNone})
 	if redraw {
 		t.Fatalf("MouseMotionEvent with no button held must not trigger redraw")
@@ -185,7 +187,7 @@ func TestMouseMoveWithoutButtonDoesNotRedraw(t *testing.T) {
 func TestColorsFillsResizeMarqueeArrowBindingDeleteAndZoom(t *testing.T) {
 	dir := t.TempDir()
 	boardPath := filepath.Join(dir, "flow.excalidraw")
-	app := NewApp(boardPath, NewBoard(), "")
+	app := NewApp(boardPath, board.New(), "")
 
 	app.HandleEvent(keyRune('r'))
 	app.HandleEvent(uv.MouseClickEvent{X: 3, Y: 2, Button: uv.MouseLeft})
@@ -198,7 +200,7 @@ func TestColorsFillsResizeMarqueeArrowBindingDeleteAndZoom(t *testing.T) {
 
 	app.HandleEvent(keyRune('4'))
 	app.HandleEvent(keyRune('b'))
-	if el := app.Board.Elements[app.Board.FindIndex(box1ID)]; el.StrokeColor != PaletteColors[3] || el.FillStyle != "hachure" || el.BackgroundColor != PaletteFillColors[3] {
+	if el := app.Board.Elements[app.Board.FindIndex(box1ID)]; el.StrokeColor != render.PaletteColors[3] || el.FillStyle != "hachure" || el.BackgroundColor != "#a5d8ff" {
 		t.Fatalf("unexpected color/fill after '4'+'b': %+v", el)
 	}
 	app.HandleEvent(keyRune('b'))

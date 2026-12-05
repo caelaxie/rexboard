@@ -1,5 +1,4 @@
-// Behavior tests for default board path computation in repos, linked worktrees, and non-git directories.
-package main
+package board
 
 import (
 	"os"
@@ -16,9 +15,9 @@ func TestDefaultPathForRepoLinkedWorktreeAndOutsideGit(t *testing.T) {
 	if err := os.MkdirAll(scratchDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	gotOutside, err := defaultBoardPathWithHome(scratchDir, fakeHome)
+	gotOutside, err := defaultPathWithHome(scratchDir, fakeHome)
 	if err != nil {
-		t.Fatalf("defaultBoardPathWithHome outside git: %v", err)
+		t.Fatalf("defaultPathWithHome outside git: %v", err)
 	}
 	wantOutside := filepath.Join(fakeHome, ".rexade", "boards", "scratch", "notes-dir.excalidraw")
 	if gotOutside != wantOutside {
@@ -36,9 +35,9 @@ func TestDefaultPathForRepoLinkedWorktreeAndOutsideGit(t *testing.T) {
 	runGit(t, repoDir, "add", "README.md")
 	runGit(t, repoDir, "commit", "-m", "init")
 
-	gotRepo, err := defaultBoardPathWithHome(filepath.Join(repoDir, "cmd", "api"), fakeHome)
+	gotRepo, err := defaultPathWithHome(filepath.Join(repoDir, "cmd", "api"), fakeHome)
 	if err != nil {
-		t.Fatalf("defaultBoardPathWithHome repo: %v", err)
+		t.Fatalf("defaultPathWithHome repo: %v", err)
 	}
 	wantRepo := filepath.Join(fakeHome, ".rexade", "boards", "my-service", "my-service.excalidraw")
 	if gotRepo != wantRepo {
@@ -48,9 +47,9 @@ func TestDefaultPathForRepoLinkedWorktreeAndOutsideGit(t *testing.T) {
 	wtDir := filepath.Join(root, "worktrees", "fix-auth")
 	runGit(t, repoDir, "worktree", "add", "-b", "rexade/fix-auth", wtDir)
 
-	gotWT, err := defaultBoardPathWithHome(wtDir, fakeHome)
+	gotWT, err := defaultPathWithHome(wtDir, fakeHome)
 	if err != nil {
-		t.Fatalf("defaultBoardPathWithHome worktree: %v", err)
+		t.Fatalf("defaultPathWithHome worktree: %v", err)
 	}
 	wantWT := filepath.Join(fakeHome, ".rexade", "boards", "my-service", "fix-auth.excalidraw")
 	if gotWT != wantWT {
