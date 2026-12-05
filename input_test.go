@@ -1,74 +1,265 @@
-// Behavior tests for the terminal input parser covering SGR mouse, keys, escape timeout, and bracketed paste.
 package main
 
 import (
-	"reflect"
+	"bytes"
+	"image/color"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	uv "github.com/charmbracelet/ultraviolet"
+	xterm "github.com/charmbracelet/x/term"
 )
 
-func TestInputParserDecodesSGRMouseEventsAndModifiers(t *testing.T) {
-	var p InputParser
+func TestUVMouseEventsDriveDrawingStatusBarIgnorePanAndWheel(t *testing.T) {
+	dir := t.TempDir()
+	app := NewApp(filepath.Join(dir, "mouse.excalidraw"), NewBoard(), "")
 
-	stream := "\x1b[<0;12;5M" +
-		"\x1b[<36;20;8M" +
-		"\x1b[<0;20;8m" +
-		"\x1b[<88;15;10M" +
-		"\x1b[<35;9;9M"
-
-	got := p.Feed([]byte(stream))
-	want := []InputEvent{
-		EventMouse{Action: MousePress, Button: ButtonLeft, Col: 12, Row: 5},
-		EventMouse{Action: MouseDrag, Button: ButtonLeft, Col: 20, Row: 8, Mods: Modifiers{Shift: true}},
-		EventMouse{Action: MouseRelease, Button: ButtonLeft, Col: 20, Row: 8},
-		EventMouse{Action: MouseWheelUp, Button: ButtonNone, Col: 15, Row: 10, Mods: Modifiers{Alt: true, Ctrl: true}},
-		EventMouse{Action: MouseMove, Button: ButtonNone, Col: 9, Row: 9},
+	app.HandleEvent(keyRune('r'))
+	if redraw, _ := app.HandleEvent(uv.MouseClickEvent{X: 10, Y: app.Rows - 1, Button: uv.MouseLeft}); redraw {
+		t.Fatalf("click on bottom status row (Y=%d) must be ignored", app.Rows-1)
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("mouse events =\n%#v\nwant:\n%#v", got, want)
+	if app.Board.ActiveCount() != 0 {
+		t.Fatalf("status-row click created an element")
+	}
+
+	app.HandleEvent(uv.MouseClickEvent{X: 2, Y: 2, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseMotionEvent{X: 14, Y: 8, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseReleaseEvent{X: 14, Y: 8, Button: uv.MouseLeft})
+	if app.Board.ActiveCount() != 1 || app.Tool != ToolSelect {
+		t.Fatalf("expected 1 rectangle and select tool, got count=%d tool=%v", app.Board.ActiveCount(), app.Tool)
+	}
+
+	origX, origY := app.View.X, app.View.Y
+	app.HandleEvent(uv.MouseClickEvent{X: 10, Y: 10, Button: uv.MouseMiddle})
+	app.HandleEvent(uv.MouseMotionEvent{X: 20, Y: 15, Button: uv.MouseMiddle})
+	app.HandleEvent(uv.MouseReleaseEvent{X: 20, Y: 15, Button: uv.MouseMiddle})
+	if app.View.X >= origX || app.View.Y >= origY {
+		t.Fatalf("expected middle-button drag to pan view negatively, got (%v,%v) from (%v,%v)", app.View.X, app.View.Y, origX, origY)
+	}
+
+	xBeforeShiftWheel := app.View.X
+	app.HandleEvent(uv.MouseWheelEvent{X: 10, Y: 10, Button: uv.MouseWheelDown, Mod: uv.ModShift})
+	if app.View.X <= xBeforeShiftWheel {
+		t.Fatalf("expected shift+wheel down to pan horizontally right, got X=%v (was %v)", app.View.X, xBeforeShiftWheel)
 	}
 }
 
-func TestInputParserDecodesKeysEscapeTimeoutAndBracketedPaste(t *testing.T) {
-	var p InputParser
+func TestUVKeyPasteBackgroundAndGeometryEventsUpdateAppBehavior(t *testing.T) {
+	dir := t.TempDir()
+	app := NewApp(filepath.Join(dir, "events.excalidraw"), NewBoard(), "")
 
-	keys := "r画\r\x7f\t\x1b[3~\x1b[A\x1b[D\x1a\x03"
-	got := p.Feed([]byte(keys))
-	want := []InputEvent{
-		EventKey{Kind: KeyRune, Rune: 'r'},
-		EventKey{Kind: KeyRune, Rune: '画'},
-		EventKey{Kind: KeyEnter},
-		EventKey{Kind: KeyBackspace},
-		EventKey{Kind: KeyTab},
-		EventKey{Kind: KeyDelete},
-		EventKey{Kind: KeyUp},
-		EventKey{Kind: KeyLeft},
-		EventKey{Kind: KeyCtrl, Rune: 'z', Mods: Modifiers{Ctrl: true}},
-		EventKey{Kind: KeyCtrl, Rune: 'c', Mods: Modifiers{Ctrl: true}},
+	app.HandleEvent(uv.BackgroundColorEvent{Color: color.RGBA{R: 0xf8, G: 0xf9, B: 0xfa, A: 0xff}})
+	if app.Theme.IsDark {
+		t.Fatalf("expected light theme for #f8f9fa terminal background")
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("key events =\n%#v\nwant:\n%#v", got, want)
+	app.HandleEvent(uv.BackgroundColorEvent{Color: color.RGBA{R: 0x1e, G: 0x20, B: 0x24, A: 0xff}})
+	if !app.Theme.IsDark || app.Theme.Paper != (color.RGBA{R: 0x1e, G: 0x20, B: 0x24, A: 0xff}) {
+		t.Fatalf("expected dark theme matching #1e2024, got %+v", app.Theme)
 	}
 
-	if evs := p.Feed([]byte{0x1b}); len(evs) != 0 || !p.HasPendingEscape() {
-		t.Fatalf("lone Esc should wait for timeout: evs=%v pending=%v", evs, p.HasPendingEscape())
+	app.HandleEvent(uv.WindowSizeEvent{Width: 100, Height: 30})
+	app.HandleEvent(uv.CellSizeEvent{Width: 10, Height: 20})
+	if cw, ch := app.CanvasPixelSize(); cw != 1000 || ch != 580 {
+		t.Fatalf("expected canvas 1000x580 for 100x29 cells at 10x20px, got %dx%d", cw, ch)
 	}
-	flushed := p.FlushEscape()
-	if !reflect.DeepEqual(flushed, []InputEvent{EventKey{Kind: KeyEsc}}) {
-		t.Fatalf("FlushEscape = %#v, want [KeyEsc]", flushed)
-	}
-
-	if evs := p.Feed([]byte("\x1b]11;rgb:1e1e/2020/2424\x1b\\\x1b[200~first line\nsec")); len(evs) != 1 {
-		t.Fatalf("expected OSC 11 event while paste still open, got %#v", evs)
-	} else if bg, ok := evs[0].(EventBackground); !ok || bg.R != 0x1e || bg.G != 0x20 || bg.B != 0x24 {
-		t.Fatalf("unexpected OSC 11 event: %#v", evs[0])
+	app.HandleEvent(uv.PixelSizeEvent{Width: 1200, Height: 720})
+	if cw, ch := app.CanvasPixelSize(); cw != 1200 || ch != 696 {
+		t.Fatalf("expected canvas 1200x696 after PixelSizeEvent, got %dx%d", cw, ch)
 	}
 
-	pasteDone := p.Feed([]byte("ond line\x1b[201~q"))
-	wantAfterPaste := []InputEvent{
-		EventPaste{Text: "first line\nsecond line"},
-		EventKey{Kind: KeyRune, Rune: 'q'},
+	app.HandleEvent(keyRune('?'))
+	if _, ok := app.Mode.(ModeHelp); !ok {
+		t.Fatalf("expected ModeHelp after '?', got %T", app.Mode)
 	}
-	if !reflect.DeepEqual(pasteDone, wantAfterPaste) {
-		t.Fatalf("paste events =\n%#v\nwant:\n%#v", pasteDone, wantAfterPaste)
+	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEscape})
+	if _, ok := app.Mode.(ModeNormal); !ok {
+		t.Fatalf("expected Esc to close ModeHelp, got %T", app.Mode)
+	}
+
+	app.HandleEvent(keyRune('t'))
+	app.HandleEvent(uv.MouseClickEvent{X: 8, Y: 6, Button: uv.MouseLeft})
+	if _, ok := app.Mode.(ModeTyping); !ok {
+		t.Fatalf("expected ModeTyping after text tool click, got %T", app.Mode)
+	}
+	app.HandleEvent(keyRune('画'))
+	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEnter, Mod: uv.ModShift})
+	app.HandleEvent(uv.PasteEvent{Content: "first\r\nsecond"})
+	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyBackspace})
+	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEnter})
+
+	if app.Board.ActiveCount() != 1 {
+		t.Fatalf("expected 1 saved text element, got %d", app.Board.ActiveCount())
+	}
+	if got := app.Board.Elements[0].Text; got != "画\nfirst\nsecon" {
+		t.Fatalf("unexpected saved text %q", got)
+	}
+
+	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEnter})
+	app.HandleEvent(uv.KeyPressEvent{Code: 'u', Mod: uv.ModCtrl})
+	app.HandleEvent(keyRune('X'))
+	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEscape})
+	if got := app.Board.Elements[0].Text; got != "画\nfirst\nsecon" {
+		t.Fatalf("expected Esc after Ctrl+U edit to revert text, got %q", got)
+	}
+
+	app.HandleEvent(uv.KeyPressEvent{Code: 'z', Mod: uv.ModCtrl})
+	if app.Board.ActiveCount() != 0 {
+		t.Fatalf("expected Ctrl+Z to undo text creation, got %d elements", app.Board.ActiveCount())
+	}
+	app.HandleEvent(uv.KeyPressEvent{Code: 'y', Mod: uv.ModCtrl})
+	if app.Board.ActiveCount() != 1 {
+		t.Fatalf("expected Ctrl+Y to redo text creation, got %d elements", app.Board.ActiveCount())
+	}
+
+	var asked string
+	app.DeliverFn = func(prompt string, _ string) DeliveryResult {
+		asked = prompt
+		return DeliveryResult{Delivered: true, Status: "Sent question."}
+	}
+	app.HandleEvent(keyRune('@'))
+	app.HandleEvent(uv.PasteEvent{Content: "why\nis this slow?"})
+	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEnter})
+	if !strings.Contains(asked, "Question: why is this slow?") {
+		t.Fatalf("expected multiline paste in ModeAsking to flatten newlines, got %q", asked)
+	}
+
+	app.HandleEvent(uv.KeyPressEvent{Code: 'c', Mod: uv.ModCtrl})
+	if !app.Quit {
+		t.Fatalf("expected Ctrl+C to set Quit=true")
+	}
+}
+
+type fakeConsole struct {
+	in   *io.PipeReader
+	feed *io.PipeWriter
+
+	mu     sync.Mutex
+	writes [][]byte
+}
+
+func newFakeConsole() *fakeConsole {
+	r, w := io.Pipe()
+	return &fakeConsole{in: r, feed: w}
+}
+
+func (c *fakeConsole) Read(p []byte) (int, error) { return c.in.Read(p) }
+func (c *fakeConsole) Write(p []byte) (int, error) {
+	cp := append([]byte(nil), p...)
+	c.mu.Lock()
+	c.writes = append(c.writes, cp)
+	c.mu.Unlock()
+	return len(p), nil
+}
+func (c *fakeConsole) Close() error                   { return c.in.Close() }
+func (c *fakeConsole) Environ() []string              { return []string{"TERM=xterm-kitty", "COLORTERM=truecolor"} }
+func (c *fakeConsole) Reader() io.Reader              { return c }
+func (c *fakeConsole) Writer() io.Writer              { return c }
+func (c *fakeConsole) MakeRaw() (*xterm.State, error) { return nil, nil }
+func (c *fakeConsole) Restore() error                 { return nil }
+func (c *fakeConsole) GetSize() (int, int, error)     { return 80, 24, nil }
+func (c *fakeConsole) GetWinsize() (*uv.Winsize, error) {
+	return &uv.Winsize{Col: 80, Row: 24, Xpixel: 640, Ypixel: 384}, nil
+}
+func (c *fakeConsole) Getenv(k string) string {
+	v, _ := c.LookupEnv(k)
+	return v
+}
+func (c *fakeConsole) LookupEnv(k string) (string, bool) {
+	switch k {
+	case "TERM":
+		return "xterm-kitty", true
+	case "COLORTERM":
+		return "truecolor", true
+	}
+	return "", false
+}
+
+func (c *fakeConsole) snapshotWrites() [][]byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([][]byte, len(c.writes))
+	copy(out, c.writes)
+	return out
+}
+
+func TestRunSessionDecodesWireInputRendersSynchronizedFramesAndCleansUp(t *testing.T) {
+	dir := t.TempDir()
+	boardPath := filepath.Join(dir, "session.excalidraw")
+	con := newFakeConsole()
+	sigCh := make(chan os.Signal, 1)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runSession(con, boardPath, NewBoard(), "", sigCh)
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		var joined bytes.Buffer
+		for _, w := range con.snapshotWrites() {
+			joined.Write(w)
+		}
+		if bytes.Contains(joined.Bytes(), []byte("\x1b_Ga=T,f=32,o=z")) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	_, _ = io.WriteString(con.feed,
+		"r"+
+			"\x1b[<0;5;4M"+
+			"\x1b[<32;20;10M"+
+			"\x1b[<0;20;10m"+
+			"\r"+
+			"\x1b[200~Gateway\x1b[201~"+
+			"\r"+
+			"q")
+	_ = con.feed.Close()
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runSession: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("runSession did not exit after 'q'")
+	}
+
+	loaded, err := LoadBoard(boardPath)
+	if err != nil {
+		t.Fatalf("LoadBoard: %v", err)
+	}
+	if loaded.ActiveCount() != 2 {
+		t.Fatalf("expected rectangle + bound label (2 elements) on disk, got %d", loaded.ActiveCount())
+	}
+
+	writes := con.snapshotWrites()
+	kittyFrames := 0
+	for _, w := range writes {
+		if !bytes.Contains(w, []byte("\x1b_Ga=T,f=32,o=z")) {
+			continue
+		}
+		kittyFrames++
+		if !bytes.HasPrefix(w, []byte("\x1b[?2026h")) || !bytes.HasSuffix(w, []byte("\x1b[?2026l")) {
+			t.Fatalf("Kitty frame write was not wrapped in a single ?2026h...?2026l synchronized write")
+		}
+		idxClear := bytes.Index(w, []byte("\x1b[2J"))
+		idxKitty := bytes.Index(w, []byte("\x1b_Ga=T"))
+		if idxClear >= 0 && idxClear > idxKitty {
+			t.Fatalf("clear screen (idx=%d) appeared after Kitty placement (idx=%d) and would erase image", idxClear, idxKitty)
+		}
+	}
+	if kittyFrames < 2 {
+		t.Fatalf("expected at least 2 synchronized Kitty frame writes, got %d", kittyFrames)
+	}
+
+	all := bytes.Join(writes, nil)
+	if !bytes.Contains(all, []byte(KittyDeleteAll)) || !bytes.Contains(all, []byte("\x1b[?1049l")) || !bytes.Contains(all, []byte("\x1b[?25h")) {
+		t.Fatalf("expected clean teardown with KittyDeleteAll, alt-screen exit, and cursor show")
 	}
 }

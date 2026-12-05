@@ -1,16 +1,20 @@
-// Typed whiteboard application state machine for tools, modes, gestures, undo/redo, and live disk sync.
 package main
 
 import (
 	"errors"
 	"fmt"
+	"image/color"
 	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
+
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/ultraviolet/screen"
 )
 
 const MaxUndoHistory = 200
@@ -173,8 +177,8 @@ type App struct {
 	lastFileSize int64
 
 	lastClickTime time.Time
-	lastClickCol  int
-	lastClickRow  int
+	lastClickX    int
+	lastClickY    int
 
 	NowFn     func() time.Time
 	DeliverFn func(prompt string, forceBlock string) DeliveryResult
@@ -212,14 +216,14 @@ func (a *App) CanvasPixelSize() (int, int) {
 	return cols * cw, canvasRows * ch
 }
 
-func (a *App) CellToCanvasPx(col, row int) (float64, float64) {
+func (a *App) CellToCanvasPx(x, y int) (float64, float64) {
 	cw := float64(max(4, a.CellW))
 	ch := float64(max(8, a.CellH))
-	return (float64(col) - 0.5) * cw, (float64(row) - 0.5) * ch
+	return (float64(x) + 0.5) * cw, (float64(y) + 0.5) * ch
 }
 
-func (a *App) CellToWorld(col, row int) Point {
-	px, py := a.CellToCanvasPx(col, row)
+func (a *App) CellToWorld(x, y int) Point {
+	px, py := a.CellToCanvasPx(x, y)
 	return a.View.ToWorld(px, py)
 }
 
@@ -415,39 +419,83 @@ func (a *App) FitView() {
 	}
 }
 
-func (a *App) HandleEvent(ev InputEvent) (redraw bool, sideOutput string) {
+func (a *App) HandleEvent(ev uv.Event) (redraw bool, sideOutput string) {
 	switch e := ev.(type) {
-	case EventBackground:
-		a.Theme = ThemeFromBackground(e.R, e.G, e.B)
+	case uv.MultiEvent:
+		var sides strings.Builder
+		for _, sub := range e {
+			r, s := a.HandleEvent(sub)
+			if r {
+				redraw = true
+			}
+			sides.WriteString(s)
+			if a.Quit {
+				break
+			}
+		}
+		return redraw, sides.String()
+
+	case uv.BackgroundColorEvent:
+		if e.Color == nil {
+			return false, ""
+		}
+		r, g, b, _ := e.Color.RGBA()
+		next := ThemeFromBackground(uint8(r>>8), uint8(g>>8), uint8(b>>8))
+		if next == a.Theme {
+			return false, ""
+		}
+		a.Theme = next
 		return true, ""
 
-	case EventCellSize:
-		if e.WidthPx > 0 && e.HeightPx > 0 {
-			a.CellW = e.WidthPx
-			a.CellH = e.HeightPx
+	case uv.CellSizeEvent:
+		if e.Width > 0 && e.Height > 0 && (e.Width != a.CellW || e.Height != a.CellH) {
+			a.CellW = e.Width
+			a.CellH = e.Height
 			return true, ""
 		}
 		return false, ""
 
-	case EventResize:
-		if e.Cols > 0 && e.Rows > 0 {
-			a.Cols = e.Cols
-			a.Rows = e.Rows
+	case uv.WindowSizeEvent:
+		if e.Width > 0 && e.Height > 0 && (e.Width != a.Cols || e.Height != a.Rows) {
+			a.Cols = e.Width
+			a.Rows = e.Height
+			return true, ""
 		}
-		if e.WidthPx > 0 && e.HeightPx > 0 && a.Cols > 0 && a.Rows > 0 {
-			a.CellW = max(4, e.WidthPx/a.Cols)
-			a.CellH = max(8, e.HeightPx/a.Rows)
+		return false, ""
+
+	case uv.PixelSizeEvent:
+		if e.Width > 0 && e.Height > 0 && a.Cols > 0 && a.Rows > 0 {
+			cw := max(4, e.Width/a.Cols)
+			ch := max(8, e.Height/a.Rows)
+			if cw != a.CellW || ch != a.CellH {
+				a.CellW = cw
+				a.CellH = ch
+				return true, ""
+			}
 		}
-		return true, ""
+		return false, ""
 
-	case EventPaste:
-		return a.handlePaste(e.Text)
+	case uv.PasteEvent:
+		return a.handlePaste(e.Content)
 
-	case EventKey:
-		return a.handleKey(e)
+	case uv.KeyPressEvent:
+		return a.handleKey(uv.Key(e))
 
-	case EventMouse:
-		return a.handleMouse(e), ""
+	case uv.MouseClickEvent:
+		return a.handleMouseClick(e.Mouse()), ""
+
+	case uv.MouseMotionEvent:
+		m := e.Mouse()
+		if m.Button == uv.MouseNone {
+			return false, ""
+		}
+		return a.handleMouseDrag(m), ""
+
+	case uv.MouseReleaseEvent:
+		return a.handleMouseRelease(e.Mouse()), ""
+
+	case uv.MouseWheelEvent:
+		return a.handleMouseWheel(e.Mouse()), ""
 	}
 	return false, ""
 }
@@ -469,52 +517,82 @@ func (a *App) handlePaste(text string) (bool, string) {
 	return false, ""
 }
 
-func (a *App) handleKey(ev EventKey) (bool, string) {
-	if ev.Mods.Ctrl && (ev.Rune == 'c' || ev.Rune == 'C') {
+func isEnterKey(k uv.Key) bool {
+	return k.Code == uv.KeyEnter || k.Code == uv.KeyKpEnter
+}
+
+func isBackspaceOrDeleteKey(k uv.Key) bool {
+	return k.Code == uv.KeyBackspace || k.Code == uv.KeyDelete || k.Code == uv.KeyKpDelete || k.MatchString("ctrl+h")
+}
+
+func keyText(k uv.Key) string {
+	if k.Mod&^(uv.ModShift|uv.ModCapsLock) != 0 {
+		return ""
+	}
+	if k.Text != "" {
+		return k.Text
+	}
+	if k.Code == uv.KeySpace {
+		return " "
+	}
+	if k.ShiftedCode != 0 && unicode.IsPrint(k.ShiftedCode) {
+		return string(k.ShiftedCode)
+	}
+	if k.Code > 0 && k.Code <= unicode.MaxRune && unicode.IsPrint(k.Code) {
+		if k.Mod&(uv.ModShift|uv.ModCapsLock) != 0 {
+			return string(unicode.ToUpper(k.Code))
+		}
+		return string(k.Code)
+	}
+	return ""
+}
+
+func (a *App) handleKey(k uv.Key) (bool, string) {
+	if k.MatchString("ctrl+c") {
 		a.Quit = true
 		return false, ""
 	}
 
 	switch m := a.Mode.(type) {
 	case ModeHelp:
-		switch {
-		case ev.Kind == KeyEsc || ev.Kind == KeyEnter:
+		if k.Code == uv.KeyEscape || isEnterKey(k) {
 			a.Mode = ModeNormal{}
 			return true, ""
-		case ev.Kind == KeyRune && (ev.Rune == '?' || ev.Rune == 'q'):
+		}
+		if txt := keyText(k); txt == "?" || txt == "q" {
 			a.Mode = ModeNormal{}
 			return true, ""
 		}
 		return false, ""
 
 	case ModeTyping:
-		return a.handleTypingKey(m, ev), ""
+		return a.handleTypingKey(m, k), ""
 
 	case ModeAsking:
-		return a.handleAskingKey(m, ev)
+		return a.handleAskingKey(m, k)
 
 	case ModeNormal:
-		return a.handleNormalKey(ev), ""
+		return a.handleNormalKey(k), ""
 	}
 	return false, ""
 }
 
-func (a *App) handleTypingKey(m ModeTyping, ev EventKey) bool {
-	if (ev.Kind == KeyCtrl || ev.Mods.Ctrl) && ev.Rune == 'u' {
+func (a *App) handleTypingKey(m ModeTyping, k uv.Key) bool {
+	if k.MatchString("ctrl+u") {
 		m.Buffer = ""
 		a.Mode = m
 		return true
 	}
-	switch ev.Kind {
-	case KeyEsc:
+	switch {
+	case k.Code == uv.KeyEscape:
 		a.Board = m.PreBoard
 		a.pruneSelection()
 		a.Mode = ModeNormal{}
 		_ = a.CheckDiskSync()
 		return true
 
-	case KeyEnter:
-		if ev.Mods.Shift || ev.Mods.Alt {
+	case isEnterKey(k):
+		if k.Mod&(uv.ModShift|uv.ModAlt) != 0 {
 			m.Buffer += "\n"
 			a.Mode = m
 			return true
@@ -522,7 +600,7 @@ func (a *App) handleTypingKey(m ModeTyping, ev EventKey) bool {
 		a.commitTyping(m)
 		return true
 
-	case KeyBackspace, KeyDelete:
+	case isBackspaceOrDeleteKey(k):
 		if len(m.Buffer) > 0 {
 			_, size := utf8.DecodeLastRuneInString(m.Buffer)
 			m.Buffer = m.Buffer[:len(m.Buffer)-size]
@@ -530,17 +608,10 @@ func (a *App) handleTypingKey(m ModeTyping, ev EventKey) bool {
 			return true
 		}
 		return false
+	}
 
-	case KeyRune:
-		if ev.Mods.Ctrl {
-			if ev.Rune == 'u' {
-				m.Buffer = ""
-				a.Mode = m
-				return true
-			}
-			return false
-		}
-		m.Buffer += string(ev.Rune)
+	if txt := keyText(k); txt != "" {
+		m.Buffer += txt
 		a.Mode = m
 		return true
 	}
@@ -627,19 +698,19 @@ func (a *App) commitTyping(m ModeTyping) {
 	_ = a.CheckDiskSync()
 }
 
-func (a *App) handleAskingKey(m ModeAsking, ev EventKey) (bool, string) {
-	if (ev.Kind == KeyCtrl || ev.Mods.Ctrl) && ev.Rune == 'u' {
+func (a *App) handleAskingKey(m ModeAsking, k uv.Key) (bool, string) {
+	if k.MatchString("ctrl+u") {
 		m.Buffer = ""
 		a.Mode = m
 		return true, ""
 	}
-	switch ev.Kind {
-	case KeyEsc:
+	switch {
+	case k.Code == uv.KeyEscape:
 		a.Mode = ModeNormal{}
 		a.Status = ""
 		return true, ""
 
-	case KeyEnter:
+	case isEnterKey(k):
 		q := strings.TrimSpace(m.Buffer)
 		a.Mode = ModeNormal{}
 		if q == "" {
@@ -658,7 +729,7 @@ func (a *App) handleAskingKey(m ModeAsking, ev EventKey) (bool, string) {
 		}
 		return true, ""
 
-	case KeyBackspace, KeyDelete:
+	case isBackspaceOrDeleteKey(k):
 		if len(m.Buffer) > 0 {
 			_, size := utf8.DecodeLastRuneInString(m.Buffer)
 			m.Buffer = m.Buffer[:len(m.Buffer)-size]
@@ -666,36 +737,32 @@ func (a *App) handleAskingKey(m ModeAsking, ev EventKey) (bool, string) {
 			return true, ""
 		}
 		return false, ""
+	}
 
-	case KeyRune:
-		if ev.Mods.Ctrl {
-			if ev.Rune == 'u' {
-				m.Buffer = ""
-				a.Mode = m
-				return true, ""
-			}
-			return false, ""
-		}
-		m.Buffer += string(ev.Rune)
+	if txt := keyText(k); txt != "" {
+		m.Buffer += strings.ReplaceAll(txt, "\n", " ")
 		a.Mode = m
 		return true, ""
 	}
 	return false, ""
 }
 
-func (a *App) handleNormalKey(ev EventKey) bool {
-	if ev.Mods.Ctrl {
-		switch ev.Rune {
-		case 'z':
-			return a.Undo()
-		case 'y':
-			return a.Redo()
-		}
+func (a *App) handleNormalKey(k uv.Key) bool {
+	if k.MatchString("ctrl+z") {
+		return a.Undo()
+	}
+	if k.MatchString("ctrl+y") {
+		return a.Redo()
+	}
+	if isBackspaceOrDeleteKey(k) {
+		return a.deleteSelection()
+	}
+	if k.Mod&^(uv.ModShift|uv.ModCapsLock) != 0 {
 		return false
 	}
 
-	switch ev.Kind {
-	case KeyEsc:
+	switch k.Code {
+	case uv.KeyEscape:
 		if len(a.Selected) > 0 || a.Tool != ToolSelect || a.Status != "" {
 			a.Selected = map[string]bool{}
 			a.Tool = ToolSelect
@@ -704,90 +771,87 @@ func (a *App) handleNormalKey(ev EventKey) bool {
 		}
 		return false
 
-	case KeyDelete, KeyBackspace:
-		return a.deleteSelection()
-
-	case KeyEnter:
+	case uv.KeyEnter, uv.KeyKpEnter:
 		return a.startEditingSelected()
 
-	case KeyUp:
+	case uv.KeyUp, uv.KeyKpUp:
 		a.View.Y -= 32.0 / max(a.View.Zoom, 0.1)
 		return true
-	case KeyDown:
+	case uv.KeyDown, uv.KeyKpDown:
 		a.View.Y += 32.0 / max(a.View.Zoom, 0.1)
 		return true
-	case KeyLeft:
+	case uv.KeyLeft, uv.KeyKpLeft:
 		a.View.X -= 32.0 / max(a.View.Zoom, 0.1)
 		return true
-	case KeyRight:
+	case uv.KeyRight, uv.KeyKpRight:
 		a.View.X += 32.0 / max(a.View.Zoom, 0.1)
 		return true
+	}
 
-	case KeyRune:
-		switch ev.Rune {
-		case 'q':
-			a.Quit = true
-			return false
-		case '?':
-			a.Mode = ModeHelp{}
-			return true
-		case '@':
-			a.Mode = ModeAsking{}
-			a.Status = ""
-			return true
-		case 'v':
-			a.Tool = ToolSelect
-			a.Status = ""
-			return true
-		case 'h':
-			a.Tool = ToolHand
-			a.Status = ""
-			return true
-		case 'r':
-			a.Tool = ToolRect
-			a.Status = ""
-			return true
-		case 'o':
-			a.Tool = ToolEllipse
-			a.Status = ""
-			return true
-		case 'd':
-			a.Tool = ToolDiamond
-			a.Status = ""
-			return true
-		case 'a':
-			a.Tool = ToolArrow
-			a.Status = ""
-			return true
-		case 'l':
-			a.Tool = ToolLine
-			a.Status = ""
-			return true
-		case 'p':
-			a.Tool = ToolPen
-			a.Status = ""
-			return true
-		case 't':
-			a.Tool = ToolText
-			a.Status = ""
-			return true
-		case 'e':
-			a.Tool = ToolEraser
-			a.Status = ""
-			return true
-		case '1', '2', '3', '4', '5', '6':
-			return a.applyColorIndex(int(ev.Rune - '1'))
-		case 'b':
-			return a.cycleFill()
-		case 'u':
-			return a.Undo()
-		case 'U':
-			return a.Redo()
-		case 'f':
-			a.FitView()
-			a.Status = ""
-			return true
-		}
+	txt := keyText(k)
+	switch txt {
+	case "q":
+		a.Quit = true
+		return false
+	case "?":
+		a.Mode = ModeHelp{}
+		return true
+	case "@":
+		a.Mode = ModeAsking{}
+		a.Status = ""
+		return true
+	case "v":
+		a.Tool = ToolSelect
+		a.Status = ""
+		return true
+	case "h":
+		a.Tool = ToolHand
+		a.Status = ""
+		return true
+	case "r":
+		a.Tool = ToolRect
+		a.Status = ""
+		return true
+	case "o":
+		a.Tool = ToolEllipse
+		a.Status = ""
+		return true
+	case "d":
+		a.Tool = ToolDiamond
+		a.Status = ""
+		return true
+	case "a":
+		a.Tool = ToolArrow
+		a.Status = ""
+		return true
+	case "l":
+		a.Tool = ToolLine
+		a.Status = ""
+		return true
+	case "p":
+		a.Tool = ToolPen
+		a.Status = ""
+		return true
+	case "t":
+		a.Tool = ToolText
+		a.Status = ""
+		return true
+	case "e":
+		a.Tool = ToolEraser
+		a.Status = ""
+		return true
+	case "1", "2", "3", "4", "5", "6":
+		return a.applyColorIndex(int(txt[0] - '1'))
+	case "b":
+		return a.cycleFill()
+	case "u":
+		return a.Undo()
+	case "U":
+		return a.Redo()
+	case "f":
+		a.FitView()
+		a.Status = ""
+		return true
 	}
 	return false
 }
@@ -1006,53 +1070,32 @@ func (a *App) beginStandaloneTextAt(world Point) bool {
 	return true
 }
 
-func (a *App) handleMouse(ev EventMouse) bool {
-	if ev.Action == MouseMove {
-		return false
-	}
-
+func (a *App) handleMouseClick(m uv.Mouse) bool {
 	if _, inHelp := a.Mode.(ModeHelp); inHelp {
-		if ev.Action == MousePress {
-			a.Mode = ModeNormal{}
-			return true
-		}
-		return false
+		a.Mode = ModeNormal{}
+		return true
 	}
-
 	if mt, inTyping := a.Mode.(ModeTyping); inTyping {
-		if ev.Action == MousePress {
-			a.commitTyping(mt)
-		} else {
-			return false
-		}
+		a.commitTyping(mt)
 	}
-
 	if _, inAsking := a.Mode.(ModeAsking); inAsking {
 		return false
 	}
-
-	switch ev.Action {
-	case MouseWheelUp, MouseWheelDown, MouseWheelLeft, MouseWheelRight:
-		return a.handleWheel(ev)
-	case MousePress:
-		return a.handleMousePress(ev)
-	case MouseDrag:
-		return a.handleMouseDrag(ev)
-	case MouseRelease:
-		return a.handleMouseRelease(ev)
-	}
-	return false
+	return a.handleMousePress(m)
 }
 
-func (a *App) handleWheel(ev EventMouse) bool {
-	px, py := a.CellToCanvasPx(ev.Col, ev.Row)
-	if ev.Mods.Ctrl || ev.Mods.Alt {
-		if ev.Action != MouseWheelUp && ev.Action != MouseWheelDown {
+func (a *App) handleMouseWheel(m uv.Mouse) bool {
+	if _, ok := a.Mode.(ModeNormal); !ok {
+		return false
+	}
+	px, py := a.CellToCanvasPx(m.X, m.Y)
+	if m.Mod&(uv.ModCtrl|uv.ModAlt) != 0 {
+		if m.Button != uv.MouseWheelUp && m.Button != uv.MouseWheelDown {
 			return false
 		}
 		worldBefore := a.View.ToWorld(px, py)
 		factor := 1.15
-		if ev.Action == MouseWheelDown {
+		if m.Button == uv.MouseWheelDown {
 			factor = 1.0 / 1.15
 		}
 		newZoom := min(max(a.View.Zoom*factor, 0.1), 8.0)
@@ -1063,35 +1106,38 @@ func (a *App) handleWheel(ev EventMouse) bool {
 	}
 
 	step := 40.0 / max(a.View.Zoom, 0.1)
-	switch ev.Action {
-	case MouseWheelUp:
-		if ev.Mods.Shift {
+	shift := m.Mod.Contains(uv.ModShift)
+	switch m.Button {
+	case uv.MouseWheelUp:
+		if shift {
 			a.View.X -= step
 		} else {
 			a.View.Y -= step
 		}
-	case MouseWheelDown:
-		if ev.Mods.Shift {
+	case uv.MouseWheelDown:
+		if shift {
 			a.View.X += step
 		} else {
 			a.View.Y += step
 		}
-	case MouseWheelLeft:
+	case uv.MouseWheelLeft:
 		a.View.X -= step
-	case MouseWheelRight:
+	case uv.MouseWheelRight:
 		a.View.X += step
+	default:
+		return false
 	}
 	return true
 }
 
-func (a *App) handleMousePress(ev EventMouse) bool {
-	if ev.Row >= a.Rows {
+func (a *App) handleMousePress(m uv.Mouse) bool {
+	if m.X < 0 || m.Y < 0 || (a.Rows > 1 && m.Y >= a.Rows-1) {
 		return false
 	}
-	px, py := a.CellToCanvasPx(ev.Col, ev.Row)
+	px, py := a.CellToCanvasPx(m.X, m.Y)
 	world := a.View.ToWorld(px, py)
 
-	if ev.Button == ButtonMiddle || (ev.Button == ButtonLeft && a.Tool == ToolHand) {
+	if m.Button == uv.MouseMiddle || (m.Button == uv.MouseLeft && a.Tool == ToolHand) {
 		a.Gesture = GesturePanning{
 			StartPxX: px,
 			StartPxY: py,
@@ -1100,12 +1146,13 @@ func (a *App) handleMousePress(ev EventMouse) bool {
 		return false
 	}
 
-	if ev.Button != ButtonLeft {
+	if m.Button != uv.MouseLeft {
 		return false
 	}
 
 	a.Status = ""
 	slack := 8.0 / max(a.View.Zoom, 0.2)
+	shift := m.Mod.Contains(uv.ModShift)
 
 	switch a.Tool {
 	case ToolSelect:
@@ -1115,11 +1162,11 @@ func (a *App) handleMousePress(ev EventMouse) bool {
 		}
 		isDoubleClick := !a.lastClickTime.IsZero() &&
 			now.Sub(a.lastClickTime) <= 400*time.Millisecond &&
-			absInt(ev.Col-a.lastClickCol) <= 2 &&
-			absInt(ev.Row-a.lastClickRow) <= 2
+			absInt(m.X-a.lastClickX) <= 2 &&
+			absInt(m.Y-a.lastClickY) <= 2
 		a.lastClickTime = now
-		a.lastClickCol = ev.Col
-		a.lastClickRow = ev.Row
+		a.lastClickX = m.X
+		a.lastClickY = m.Y
 
 		if isDoubleClick {
 			a.lastClickTime = time.Time{}
@@ -1156,7 +1203,7 @@ func (a *App) handleMousePress(ev EventMouse) bool {
 		hitIdx := a.topSelectableHit(world, slack)
 		if hitIdx >= 0 {
 			hitID := a.Board.Elements[hitIdx].ID
-			if ev.Mods.Shift {
+			if shift {
 				if a.Selected[hitID] {
 					delete(a.Selected, hitID)
 				} else {
@@ -1176,7 +1223,7 @@ func (a *App) handleMousePress(ev EventMouse) bool {
 		}
 
 		base := map[string]bool{}
-		if ev.Mods.Shift {
+		if shift {
 			for k := range a.Selected {
 				base[k] = true
 			}
@@ -1186,7 +1233,7 @@ func (a *App) handleMousePress(ev EventMouse) bool {
 		a.Gesture = GestureMarquee{
 			StartWorld:    world,
 			CurWorld:      world,
-			Additive:      ev.Mods.Shift,
+			Additive:      shift,
 			BaseSelection: base,
 		}
 		return true
@@ -1230,8 +1277,11 @@ func (a *App) handleMousePress(ev EventMouse) bool {
 	return false
 }
 
-func (a *App) handleMouseDrag(ev EventMouse) bool {
-	px, py := a.CellToCanvasPx(ev.Col, ev.Row)
+func (a *App) handleMouseDrag(m uv.Mouse) bool {
+	if _, ok := a.Mode.(ModeNormal); !ok {
+		return false
+	}
+	px, py := a.CellToCanvasPx(m.X, m.Y)
 	world := a.View.ToWorld(px, py)
 
 	switch g := a.Gesture.(type) {
@@ -1364,7 +1414,10 @@ func (a *App) handleMouseDrag(ev EventMouse) bool {
 	return false
 }
 
-func (a *App) handleMouseRelease(ev EventMouse) bool {
+func (a *App) handleMouseRelease(_ uv.Mouse) bool {
+	if _, ok := a.Mode.(ModeNormal); !ok {
+		return false
+	}
 	defer func() {
 		a.Gesture = GestureIdle{}
 		_ = a.CheckDiskSync()
@@ -1568,28 +1621,42 @@ func (a *App) StatusLinePlain() string {
 		a.Tool.Name(), a.ActiveColor, fillLabel, zoomPct, filepath.Base(a.FilePath))
 }
 
-func (a *App) FormatStatusANSI() string {
-	plain := truncateRunes(a.StatusLinePlain(), max(1, a.Cols))
-	pad := max(0, a.Cols-utf8.RuneCountInString(plain))
-	line := plain + strings.Repeat(" ", pad)
+func (a *App) StatusStyle() uv.Style {
 	if a.Theme.IsDark {
-		return "\x1b[48;2;36;38;46m\x1b[38;2;233;236;239m" + line + "\x1b[0m"
+		return uv.Style{
+			Fg: color.RGBA{R: 233, G: 236, B: 239, A: 255},
+			Bg: color.RGBA{R: 36, G: 38, B: 46, A: 255},
+		}
 	}
-	return "\x1b[48;2;236;239;244m\x1b[38;2;30;30;30m" + line + "\x1b[0m"
+	return uv.Style{
+		Fg: color.RGBA{R: 30, G: 30, B: 30, A: 255},
+		Bg: color.RGBA{R: 236, G: 239, B: 244, A: 255},
+	}
 }
 
-func truncateRunes(s string, maxRunes int) string {
-	if utf8.RuneCountInString(s) <= maxRunes {
-		return s
+func (a *App) DrawStatus(scr uv.Screen) {
+	bounds := scr.Bounds()
+	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
+		return
 	}
+	style := a.StatusStyle()
+	statusY := bounds.Max.Y - 1
+	bgCell := uv.Cell{Content: " ", Width: 1, Style: style}
+	screen.FillArea(scr, &bgCell, uv.Rect(bounds.Min.X, statusY, bounds.Dx(), 1))
+	ctx := screen.NewContext(scr)
+	ctx.SetStyle(style)
+	ctx.DrawString(sanitizeStatusLine(a.StatusLinePlain()), bounds.Min.X, statusY)
+}
+
+func sanitizeStatusLine(s string) string {
 	var b strings.Builder
-	count := 0
+	b.Grow(len(s))
 	for _, r := range s {
-		if count >= maxRunes {
-			break
+		if r == '\n' || r == '\r' || r == '\t' {
+			b.WriteByte(' ')
+		} else if r >= 0x20 && r != 0x7f {
+			b.WriteRune(r)
 		}
-		b.WriteRune(r)
-		count++
 	}
 	return b.String()
 }

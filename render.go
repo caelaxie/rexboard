@@ -1,4 +1,3 @@
-// RGBA canvas renderer with seeded hand-drawn strokes, solid/hachure fills, labels, overlays, and PNG export.
 package main
 
 import (
@@ -11,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/fogleman/gg"
@@ -78,6 +78,49 @@ func ThemeFromBackground(r, g, b uint8) Theme {
 	t := LightTheme()
 	t.Paper = color.RGBA{R: r, G: g, B: b, A: 0xff}
 	return t
+}
+
+func parseHexChannel(s string) (uint8, bool) {
+	if len(s) == 0 || len(s) > 4 {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(s, 16, 16)
+	if err != nil {
+		return 0, false
+	}
+	switch len(s) {
+	case 1:
+		return uint8(v * 17), true
+	case 2:
+		return uint8(v), true
+	case 3:
+		return uint8(v >> 4), true
+	case 4:
+		return uint8(v >> 8), true
+	}
+	return 0, false
+}
+
+func ParseHexColor(css string) (uint8, uint8, uint8, bool) {
+	s := strings.TrimSpace(css)
+	if !strings.HasPrefix(s, "#") {
+		return 0, 0, 0, false
+	}
+	hexPart := s[1:]
+	switch len(hexPart) {
+	case 3, 4:
+		r, okR := parseHexChannel(hexPart[0:1])
+		g, okG := parseHexChannel(hexPart[1:2])
+		b, okB := parseHexChannel(hexPart[2:3])
+		return r, g, b, okR && okG && okB
+	case 6, 8:
+		r, okR := parseHexChannel(hexPart[0:2])
+		g, okG := parseHexChannel(hexPart[2:4])
+		b, okB := parseHexChannel(hexPart[4:6])
+		return r, g, b, okR && okG && okB
+	default:
+		return 0, 0, 0, false
+	}
 }
 
 func shadeColor(css string, theme Theme, isFill bool, opacity float64) (color.RGBA, bool) {

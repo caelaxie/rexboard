@@ -1,4 +1,3 @@
-// Kitty graphics protocol encoder with double-buffered image IDs and synchronized frame output.
 package main
 
 import (
@@ -9,6 +8,9 @@ import (
 	"image"
 	"io"
 	"strconv"
+
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/ultraviolet/screen"
 )
 
 const (
@@ -17,27 +19,24 @@ const (
 )
 
 type KittyPresenter struct {
-	nextID   int
-	prevID   int
-	lastCols int
-	lastRows int
-	zbuf     bytes.Buffer
-	zw       *zlib.Writer
-	b64      []byte
-	out      bytes.Buffer
+	nextID int
+	prevID int
+	zbuf   bytes.Buffer
+	zw     *zlib.Writer
+	b64    []byte
+	out    bytes.Buffer
 }
 
-func (p *KittyPresenter) Present(w io.Writer, img *image.RGBA, cols, totalRows int, statusANSI string) error {
+// Encode writes Kitty graphics transmission chunks directly instead of
+// charmbracelet/x/ansi/kitty.EncodeGraphics (charmbracelet/x#1016).
+// DECSC/DECRC (\x1b7 ... \x1b8) preserves TerminalScreen's cursor coordinates
+// across \x1b[H so subsequent relative status-row cursor moves stay aligned.
+func (p *KittyPresenter) Encode(w io.Writer, img *image.RGBA, cols, canvasRows int) error {
 	if p.nextID == 0 {
 		p.nextID = 1
 	}
-	if cols < 1 {
-		cols = 1
-	}
-	if totalRows < 2 {
-		totalRows = 2
-	}
-	canvasRows := totalRows - 1
+	cols = max(1, cols)
+	canvasRows = max(1, canvasRows)
 	imgW := img.Rect.Dx()
 	imgH := img.Rect.Dy()
 
@@ -82,14 +81,8 @@ func (p *KittyPresenter) Present(w io.Writer, img *image.RGBA, cols, totalRows i
 	oldID := p.prevID
 
 	p.out.Reset()
-	p.out.Grow(encLen + 512 + len(statusANSI))
-	if p.lastCols != cols || p.lastRows != totalRows {
-		p.out.WriteString("\x1b[?2026h\x1b[2J\x1b[H")
-		p.lastCols = cols
-		p.lastRows = totalRows
-	} else {
-		p.out.WriteString("\x1b[?2026h\x1b[H")
-	}
+	p.out.Grow(encLen + 256)
+	p.out.WriteString("\x1b7\x1b[H")
 
 	payload := p.b64
 	first := true
@@ -137,12 +130,7 @@ func (p *KittyPresenter) Present(w io.Writer, img *image.RGBA, cols, totalRows i
 		p.out.WriteString(strconv.Itoa(oldID))
 		p.out.WriteString(",q=2\x1b\\")
 	}
-
-	p.out.WriteString("\x1b[")
-	p.out.WriteString(strconv.Itoa(totalRows))
-	p.out.WriteString(";1H\x1b[2K")
-	p.out.WriteString(statusANSI)
-	p.out.WriteString("\x1b[?2026l")
+	p.out.WriteString("\x1b8")
 
 	p.prevID = newID
 	if newID == 1 {
@@ -153,6 +141,21 @@ func (p *KittyPresenter) Present(w io.Writer, img *image.RGBA, cols, totalRows i
 
 	_, err := w.Write(p.out.Bytes())
 	return err
+}
+
+func PresentFrame(scr *uv.TerminalScreen, presenter *KittyPresenter, app *App, img *image.RGBA) error {
+	cols := max(1, app.Cols)
+	rows := max(2, app.Rows)
+	if b := scr.Bounds(); b.Dx() != cols || b.Dy() != rows {
+		scr.Resize(cols, rows)
+		screen.Clear(scr)
+	}
+	app.DrawStatus(scr)
+	scr.Render()
+	if err := presenter.Encode(scr, img, cols, rows-1); err != nil {
+		return err
+	}
+	return scr.Flush()
 }
 
 func OSC52Copy(text string) string {

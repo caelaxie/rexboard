@@ -1,24 +1,24 @@
-// Terminal lifecycle, raw-mode setup/teardown, signal handling, and coalesced Kitty render loop.
 package main
 
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sync"
+	"strings"
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
-	"golang.org/x/term"
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
+	xterm "github.com/charmbracelet/x/term"
 )
 
+const requestCellSizeSeq = "\x1b[16t"
+
 func RunTUI(absPath string, agentBlock string) error {
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
+	if !xterm.IsTerminal(os.Stdin.Fd()) || !xterm.IsTerminal(os.Stdout.Fd()) {
 		return errors.New("rexboard interactive mode requires a TTY (use `rexboard open` or `rexboard export`)")
 	}
 
@@ -30,42 +30,51 @@ func RunTUI(absPath string, agentBlock string) error {
 		return fmt.Errorf("load board %s: %w", absPath, err)
 	}
 
-	origState, err := term.MakeRaw(fd)
-	if err != nil {
-		return fmt.Errorf("enter raw mode: %w", err)
-	}
-
-	var restoreOnce sync.Once
-	restore := func() {
-		restoreOnce.Do(func() {
-			_, _ = io.WriteString(os.Stdout,
-				"\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l"+
-					KittyDeleteAll+
-					"\x1b[?25h\x1b[?1049l")
-			_ = term.Restore(fd, origState)
-		})
-	}
-	defer restore()
-
 	sigTermCh := make(chan os.Signal, 2)
 	signal.Notify(sigTermCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigTermCh)
 
-	winchCh := make(chan os.Signal, 2)
-	signal.Notify(winchCh, syscall.SIGWINCH)
-	defer signal.Stop(winchCh)
+	return runSession(uv.DefaultConsole(), absPath, board, agentBlock, sigTermCh)
+}
 
-	enterSeq := fmt.Sprintf(
-		"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b]2;%s\x07\x1b]11;?\x1b\\\x1b[16t",
-		sanitizeOSC(BoardTitle(absPath)),
-	)
-	if _, err := io.WriteString(os.Stdout, enterSeq); err != nil {
-		return err
+func runSession(con uv.Console, absPath string, board Board, agentBlock string, sigTermCh <-chan os.Signal) error {
+	term := uv.NewTerminal(con, nil)
+	scr := term.Screen()
+
+	// Pre-set width method so ultraviolet's background scanner goroutine does
+	// not mutate TerminalScreen concurrently on ModeReportEvent; mode 2027 is
+	// applied below on the main event loop goroutine instead.
+	scr.SetWidthMethod(ansi.WcWidth)
+
+	if err := term.Start(); err != nil {
+		return fmt.Errorf("start terminal: %w", err)
 	}
 
+	defer func() {
+		_, _ = scr.WriteString(KittyDeleteAll)
+		scr.ShowCursor()
+		_ = term.Stop()
+	}()
+
+	scr.EnterAltScreen()
+	scr.HideCursor()
+	scr.SetMouseMode(uv.MouseModeDrag)
+	scr.SetMouseEncoding(uv.MouseEncodingSGR)
+	scr.EnableBracketedPaste()
+	scr.SetKeyboardEnhancements(&uv.KeyboardEnhancements{DisambiguateEscapeCodes: true})
+	scr.SetWindowTitle(sanitizeOSC(BoardTitle(absPath)))
+	scr.SetSynchronizedUpdates(true)
+	_, _ = scr.WriteString(ansi.RequestBackgroundColor + requestCellSizeSeq)
+
 	app := NewApp(absPath, board, agentBlock)
-	cols, rows, wpx, hpx := queryTerminalGeometry(int(os.Stdout.Fd()))
-	app.HandleEvent(EventResize{Cols: cols, Rows: rows, WidthPx: wpx, HeightPx: hpx})
+	if ws, err := term.GetWinsize(); err == nil && ws != nil {
+		if ws.Col > 0 && ws.Row > 0 {
+			app.HandleEvent(uv.WindowSizeEvent{Width: int(ws.Col), Height: int(ws.Row)})
+		}
+		if ws.Xpixel > 0 && ws.Ypixel > 0 {
+			app.HandleEvent(uv.PixelSizeEvent{Width: int(ws.Xpixel), Height: int(ws.Ypixel)})
+		}
+	}
 
 	if app.Board.ActiveCount() > 0 {
 		cw, ch := app.CanvasPixelSize()
@@ -81,124 +90,64 @@ func RunTUI(absPath string, agentBlock string) error {
 	renderFrame := func() error {
 		cw, ch := app.CanvasPixelSize()
 		img := renderer.Render(app.Board, app.View, app.Theme, cw, ch, app.BuildOverlay())
-		return presenter.Present(os.Stdout, img, app.Cols, app.Rows, app.FormatStatusANSI())
+		return PresentFrame(scr, &presenter, app, img)
 	}
 
 	if err := renderFrame(); err != nil {
 		return err
 	}
 
-	stdinCh := make(chan []byte, 64)
-	stdinErrCh := make(chan error, 1)
-	go func() {
-		var buf [4096]byte
-		for {
-			n, rerr := os.Stdin.Read(buf[:])
-			if n > 0 {
-				chunk := make([]byte, n)
-				copy(chunk, buf[:n])
-				stdinCh <- chunk
-			}
-			if rerr != nil {
-				stdinErrCh <- rerr
-				return
-			}
-		}
-	}()
-
-	var parser InputParser
 	syncTicker := time.NewTicker(50 * time.Millisecond)
 	defer syncTicker.Stop()
 
-	var escTimer *time.Timer
-	var escCh <-chan time.Time
-	armEscTimer := func() {
-		if parser.HasPendingEscape() {
-			if escTimer == nil {
-				escTimer = time.NewTimer(25 * time.Millisecond)
-			} else {
-				if !escTimer.Stop() {
-					select {
-					case <-escTimer.C:
-					default:
-					}
-				}
-				escTimer.Reset(25 * time.Millisecond)
-			}
-			escCh = escTimer.C
-		} else {
-			if escTimer != nil && !escTimer.Stop() {
-				select {
-				case <-escTimer.C:
-				default:
-				}
-			}
-			escCh = nil
+	applyEvent := func(ev uv.Event) (redraw bool, side string) {
+		if mr, ok := ev.(uv.ModeReportEvent); ok &&
+			mr.Mode == ansi.ModeUnicodeCore &&
+			(mr.Value.IsSet() || mr.Value == ansi.ModeReset) {
+			scr.SetWidthMethod(ansi.GraphemeWidth)
+			_, _ = scr.WriteString(ansi.SetMode(ansi.ModeUnicodeCore))
+			return true, ""
 		}
+		if _, isWin := ev.(uv.WindowSizeEvent); isWin {
+			_, _ = scr.WriteString(requestCellSizeSeq)
+		}
+		return app.HandleEvent(ev)
 	}
 
-	processEvents := func(evs []InputEvent) (bool, error) {
-		redraw := false
-		for _, ev := range evs {
-			r, side := app.HandleEvent(ev)
-			if r {
-				redraw = true
-			}
-			if side != "" {
-				if _, werr := io.WriteString(os.Stdout, side); werr != nil {
-					return redraw, werr
-				}
-			}
-			if app.Quit {
-				break
-			}
-		}
-		return redraw, nil
-	}
-
+	evCh := term.Events()
 	for !app.Quit {
 		needRedraw := false
+		var sideOut strings.Builder
 
 		select {
 		case <-sigTermCh:
 			return nil
 
-		case <-stdinErrCh:
-			return nil
-
-		case chunk := <-stdinCh:
-			evs := parser.Feed(chunk)
-		drainLoop:
-			for {
+		case ev, ok := <-evCh:
+			if !ok {
+				return nil
+			}
+			r, s := applyEvent(ev)
+			if r {
+				needRedraw = true
+			}
+			sideOut.WriteString(s)
+		drainEvents:
+			for !app.Quit {
 				select {
-				case more := <-stdinCh:
-					evs = append(evs, parser.Feed(more)...)
+				case more, ok := <-evCh:
+					if !ok {
+						break drainEvents
+					}
+					mr, ms := applyEvent(more)
+					if mr {
+						needRedraw = true
+					}
+					sideOut.WriteString(ms)
 				default:
-					break drainLoop
+					break drainEvents
 				}
 			}
-			r, perr := processEvents(evs)
-			if perr != nil {
-				return perr
-			}
-			needRedraw = r
-			armEscTimer()
-
-		case <-escCh:
-			escCh = nil
-			evs := parser.FlushEscape()
-			r, perr := processEvents(evs)
-			if perr != nil {
-				return perr
-			}
-			needRedraw = r
-			armEscTimer()
-
-		case <-winchCh:
-			_, _ = io.WriteString(os.Stdout, "\x1b[16t")
-			c, r, wx, hx := queryTerminalGeometry(int(os.Stdout.Fd()))
-			redraw, _ := app.HandleEvent(EventResize{Cols: c, Rows: r, WidthPx: wx, HeightPx: hx})
-			needRedraw = redraw
 
 		case <-syncTicker.C:
 			if app.CheckDiskSync() {
@@ -206,6 +155,14 @@ func RunTUI(absPath string, agentBlock string) error {
 			}
 		}
 
+		if sideOut.Len() > 0 {
+			_, _ = scr.WriteString(sideOut.String())
+			if app.Quit || !needRedraw {
+				if err := scr.Flush(); err != nil {
+					return err
+				}
+			}
+		}
 		if app.Quit {
 			break
 		}
@@ -217,21 +174,6 @@ func RunTUI(absPath string, agentBlock string) error {
 	}
 
 	return nil
-}
-
-func queryTerminalGeometry(fd int) (cols, rows, widthPx, heightPx int) {
-	cols, rows = 80, 24
-	ws, err := unix.IoctlGetWinsize(fd, unix.TIOCGWINSZ)
-	if err != nil || ws == nil {
-		return cols, rows, 0, 0
-	}
-	if ws.Col > 0 {
-		cols = int(ws.Col)
-	}
-	if ws.Row > 0 {
-		rows = int(ws.Row)
-	}
-	return cols, rows, int(ws.Xpixel), int(ws.Ypixel)
 }
 
 func sanitizeOSC(s string) string {

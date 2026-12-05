@@ -1,4 +1,3 @@
-// Behavior tests and frame-render benchmark for the RGBA canvas renderer and PNG exporter.
 package main
 
 import (
@@ -7,6 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/charmbracelet/colorprofile"
+	uv "github.com/charmbracelet/ultraviolet"
 )
 
 func sampleBoardForRender() Board {
@@ -172,36 +174,82 @@ func BenchmarkRender1600x900(b *testing.B) {
 	}
 }
 
-func TestKittyPresenterAlternatesImageIDsAndChunksZlibRGBA(t *testing.T) {
+func newTestTerminalScreen(w *bytes.Buffer) *uv.TerminalScreen {
+	scr := uv.NewTerminalScreen(w, uv.Environ{"TERM=xterm-kitty", "COLORTERM=truecolor"})
+	scr.SetColorProfile(colorprofile.TrueColor)
+	scr.EnterAltScreen()
+	scr.HideCursor()
+	scr.SetSynchronizedUpdates(true)
+	_ = scr.Flush()
+	w.Reset()
+	return scr
+}
+
+func TestPresentFrameSynchronizesUVStatusRowAndDoubleBufferedKittyImage(t *testing.T) {
 	board := sampleBoardForRender()
 	var renderer CanvasRenderer
 	img := renderer.Render(board, DefaultView(), DarkTheme(), 320, 200, RenderOverlay{})
 
+	app := NewApp("/tmp/frame.excalidraw", board, "")
+	app.Cols, app.Rows = 80, 24
+	app.Status = "status one"
+
+	var out bytes.Buffer
+	scr := newTestTerminalScreen(&out)
 	var presenter KittyPresenter
-	var frame1, frame2 bytes.Buffer
-	if err := presenter.Present(&frame1, img, 80, 24, "status one"); err != nil {
-		t.Fatalf("Present frame 1: %v", err)
-	}
-	if err := presenter.Present(&frame2, img, 80, 24, "status two"); err != nil {
-		t.Fatalf("Present frame 2: %v", err)
-	}
 
-	s1 := frame1.String()
+	if err := PresentFrame(scr, &presenter, app, img); err != nil {
+		t.Fatalf("PresentFrame 1: %v", err)
+	}
+	frame1 := append([]byte(nil), out.Bytes()...)
+	out.Reset()
 
-	if !bytes.HasPrefix(frame1.Bytes(), []byte("\x1b[?2026h\x1b[2J\x1b[H\x1b_Ga=T,f=32,o=z,s=320,v=200,i=1,c=80,r=23,C=1,q=2,")) {
-		t.Fatalf("frame 1 missing expected kitty header: %q", s1[:min(len(s1), 96)])
+	app.Status = "status two"
+	if err := PresentFrame(scr, &presenter, app, img); err != nil {
+		t.Fatalf("PresentFrame 2: %v", err)
 	}
-	if !bytes.HasSuffix(frame1.Bytes(), []byte("\x1b[24;1H\x1b[2Kstatus one\x1b[?2026l")) {
-		t.Fatalf("frame 1 missing status row and sync end")
+	frame2 := append([]byte(nil), out.Bytes()...)
+	out.Reset()
+
+	if !bytes.HasPrefix(frame1, []byte("\x1b[?2026h")) || !bytes.HasSuffix(frame1, []byte("\x1b8\x1b[?2026l")) {
+		t.Fatalf("frame 1 missing synchronized wrapper or cursor restore: head=%q tail=%q",
+			frame1[:min(len(frame1), 32)], frame1[max(0, len(frame1)-32):])
 	}
-	if bytes.Contains(frame1.Bytes(), []byte("a=d,d=I")) {
+	idxClear1 := bytes.Index(frame1, []byte("\x1b[2J"))
+	idxStatus1 := bytes.Index(frame1, []byte("status one"))
+	idxKitty1 := bytes.Index(frame1, []byte("\x1b7\x1b[H\x1b_Ga=T,f=32,o=z,s=320,v=200,i=1,c=80,r=23,C=1,q=2,"))
+	if idxClear1 < 0 || idxStatus1 <= idxClear1 || idxKitty1 <= idxStatus1 {
+		t.Fatalf("frame 1 must clear, paint uv status row, then place Kitty image (clear=%d status=%d kitty=%d)",
+			idxClear1, idxStatus1, idxKitty1)
+	}
+	if bytes.Contains(frame1, []byte("a=d,d=I")) {
 		t.Fatalf("frame 1 should not delete a previous image")
 	}
 
-	idxPlace2 := bytes.Index(frame2.Bytes(), []byte("a=T,f=32,o=z,s=320,v=200,i=2,c=80,r=23"))
-	idxDel1 := bytes.Index(frame2.Bytes(), []byte("\x1b_Ga=d,d=I,i=1,q=2\x1b\\"))
-	if idxPlace2 < 0 || idxDel1 < 0 || idxDel1 <= idxPlace2 {
+	if bytes.Contains(frame2, []byte("\x1b[2J")) {
+		t.Fatalf("steady-state frame 2 must not clear the screen")
+	}
+	idxPlace2 := bytes.Index(frame2, []byte("a=T,f=32,o=z,s=320,v=200,i=2,c=80,r=23"))
+	idxDel1 := bytes.Index(frame2, []byte("\x1b_Ga=d,d=I,i=1,q=2\x1b\\"))
+	if idxPlace2 < 0 || idxDel1 <= idxPlace2 {
 		t.Fatalf("frame 2 must place i=2 before deleting i=1 (place=%d, del=%d)", idxPlace2, idxDel1)
+	}
+
+	app.Cols, app.Rows = 100, 30
+	if err := PresentFrame(scr, &presenter, app, img); err != nil {
+		t.Fatalf("PresentFrame resize: %v", err)
+	}
+	frameResize := out.Bytes()
+	if cell := scr.CellAt(1, 23); cell != nil && cell.Content != " " && cell.Content != "" {
+		t.Fatalf("expected old status row y=23 cleared after resize to 30 rows, got cell=%+v", cell)
+	}
+	if cell := scr.CellAt(1, 29); cell == nil || cell.Content != "[" {
+		t.Fatalf("expected new status row at y=29, got cell=%+v", cell)
+	}
+	idxClearR := bytes.Index(frameResize, []byte("\x1b[2J"))
+	idxPlaceR := bytes.Index(frameResize, []byte("a=T,f=32,o=z,s=320,v=200,i=1,c=100,r=29"))
+	if idxClearR < 0 || idxPlaceR <= idxClearR {
+		t.Fatalf("resize frame must clear before placing resized Kitty image (clear=%d place=%d)", idxClearR, idxPlaceR)
 	}
 }
 
@@ -209,14 +257,19 @@ func BenchmarkKittyPresent1600x900(b *testing.B) {
 	board := sampleBoardForRender()
 	var renderer CanvasRenderer
 	img := renderer.Render(board, DefaultView(), DarkTheme(), 1600, 900, RenderOverlay{})
-	var presenter KittyPresenter
+	app := NewApp("/tmp/bench.excalidraw", board, "")
+	app.Cols, app.Rows = 200, 57
+	app.Status = "status"
+
 	var sink bytes.Buffer
-	_ = presenter.Present(&sink, img, 200, 57, "status")
+	scr := newTestTerminalScreen(&sink)
+	var presenter KittyPresenter
+	_ = PresentFrame(scr, &presenter, app, img)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		sink.Reset()
-		if err := presenter.Present(&sink, img, 200, 57, "status"); err != nil {
+		if err := PresentFrame(scr, &presenter, app, img); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -226,21 +279,21 @@ func BenchmarkFullFrame1600x900(b *testing.B) {
 	board := sampleBoardForRender()
 	var renderer CanvasRenderer
 	var presenter KittyPresenter
-	theme := DarkTheme()
-	view := DefaultView()
-	overlay := RenderOverlay{
-		Selected:         map[string]bool{"box1": true},
-		SingleSelectedID: "box1",
-	}
+	app := NewApp("/tmp/bench.excalidraw", board, "")
+	app.Cols, app.Rows = 200, 57
+	app.Selected["box1"] = true
+	overlay := app.BuildOverlay()
+
 	var sink bytes.Buffer
-	img := renderer.Render(board, view, theme, 1600, 900, overlay)
-	_ = presenter.Present(&sink, img, 200, 57, " [select] status")
+	scr := newTestTerminalScreen(&sink)
+	img := renderer.Render(board, app.View, app.Theme, 1600, 900, overlay)
+	_ = PresentFrame(scr, &presenter, app, img)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		sink.Reset()
-		img := renderer.Render(board, view, theme, 1600, 900, overlay)
-		if err := presenter.Present(&sink, img, 200, 57, " [select] status"); err != nil {
+		img := renderer.Render(board, app.View, app.Theme, 1600, 900, overlay)
+		if err := PresentFrame(scr, &presenter, app, img); err != nil {
 			b.Fatal(err)
 		}
 		if sink.Len() == 0 {

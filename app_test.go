@@ -1,4 +1,3 @@
-// Behavior tests for whiteboard interaction, undo/redo, live disk sync, label editing, and agent asking.
 package main
 
 import (
@@ -7,17 +6,29 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	uv "github.com/charmbracelet/ultraviolet"
 )
+
+func keyRune(r rune) uv.KeyPressEvent {
+	return uv.KeyPressEvent{Code: r, Text: string(r)}
+}
+
+func typeString(app *App, s string) {
+	for _, r := range s {
+		app.HandleEvent(keyRune(r))
+	}
+}
 
 func TestDrawRectangleTypeLabelAndUndoRedoPersistsToDisk(t *testing.T) {
 	dir := t.TempDir()
 	boardPath := filepath.Join(dir, "arch.excalidraw")
 	app := NewApp(boardPath, NewBoard(), "")
 
-	app.HandleEvent(EventKey{Kind: KeyRune, Rune: 'r'})
-	app.HandleEvent(EventMouse{Action: MousePress, Button: ButtonLeft, Col: 5, Row: 4})
-	app.HandleEvent(EventMouse{Action: MouseDrag, Button: ButtonLeft, Col: 25, Row: 10})
-	app.HandleEvent(EventMouse{Action: MouseRelease, Button: ButtonLeft, Col: 25, Row: 10})
+	app.HandleEvent(keyRune('r'))
+	app.HandleEvent(uv.MouseClickEvent{X: 4, Y: 3, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseMotionEvent{X: 24, Y: 9, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseReleaseEvent{X: 24, Y: 9, Button: uv.MouseLeft})
 
 	if app.Tool != ToolSelect {
 		t.Fatalf("expected tool to return to select, got %v", app.Tool)
@@ -27,11 +38,9 @@ func TestDrawRectangleTypeLabelAndUndoRedoPersistsToDisk(t *testing.T) {
 		t.Fatalf("expected drawn rectangle to be selected")
 	}
 
-	app.HandleEvent(EventKey{Kind: KeyEnter})
-	for _, ch := range "Auth Service" {
-		app.HandleEvent(EventKey{Kind: KeyRune, Rune: ch})
-	}
-	app.HandleEvent(EventKey{Kind: KeyEnter})
+	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEnter})
+	typeString(app, "Auth Service")
+	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEnter})
 
 	loaded, err := LoadBoard(boardPath)
 	if err != nil {
@@ -46,11 +55,11 @@ func TestDrawRectangleTypeLabelAndUndoRedoPersistsToDisk(t *testing.T) {
 		t.Fatalf("expected own save to be ignored by CheckDiskSync")
 	}
 
-	app.HandleEvent(EventKey{Kind: KeyRune, Rune: 'u'})
+	app.HandleEvent(keyRune('u'))
 	if app.Board.LabelIndex(rectID) != -1 {
 		t.Fatalf("expected undo to remove label")
 	}
-	app.HandleEvent(EventKey{Kind: KeyRune, Rune: 'U'})
+	app.HandleEvent(uv.KeyPressEvent{Code: 'u', ShiftedCode: 'U', Mod: uv.ModShift, Text: "U"})
 	if lIdx := app.Board.LabelIndex(rectID); lIdx < 0 || app.Board.Elements[lIdx].Text != "Auth Service" {
 		t.Fatalf("expected redo to restore label")
 	}
@@ -72,8 +81,8 @@ func TestLiveSyncDefersDuringGestureIgnoresEmptyHandlesBrokenAndPushesUndoCheckp
 	app := NewApp(boardPath, initial, "")
 	app.Selected["human-box"] = true
 
-	app.HandleEvent(EventKey{Kind: KeyRune, Rune: 'r'})
-	app.HandleEvent(EventMouse{Action: MousePress, Button: ButtonLeft, Col: 20, Row: 5})
+	app.HandleEvent(keyRune('r'))
+	app.HandleEvent(uv.MouseClickEvent{X: 19, Y: 4, Button: uv.MouseLeft})
 
 	extBoard := initial.Clone()
 	agentEll := NewElement("ellipse", 240, 40, "#2f9e44")
@@ -90,7 +99,7 @@ func TestLiveSyncDefersDuringGestureIgnoresEmptyHandlesBrokenAndPushesUndoCheckp
 		t.Fatalf("CheckDiskSync should skip reload while drawing gesture is active")
 	}
 
-	app.HandleEvent(EventMouse{Action: MouseRelease, Button: ButtonLeft, Col: 20, Row: 5})
+	app.HandleEvent(uv.MouseReleaseEvent{X: 19, Y: 4, Button: uv.MouseLeft})
 	if app.Board.FindIndex("agent-ellipse") < 0 {
 		t.Fatalf("expected external agent-ellipse to load right after gesture ended")
 	}
@@ -123,7 +132,7 @@ func TestLiveSyncDefersDuringGestureIgnoresEmptyHandlesBrokenAndPushesUndoCheckp
 		t.Fatalf("broken JSON wiped in-memory board")
 	}
 
-	app.HandleEvent(EventKey{Kind: KeyRune, Rune: 'u'})
+	app.HandleEvent(keyRune('u'))
 	if app.Board.FindIndex("agent-ellipse") != -1 {
 		t.Fatalf("expected 'u' to undo external change")
 	}
@@ -148,11 +157,9 @@ func TestAskAgentCopiesToClipboardViaOSC52WhenNoAgentFound(t *testing.T) {
 		}
 	}
 
-	app.HandleEvent(EventKey{Kind: KeyRune, Rune: '@'})
-	for _, ch := range "Review layout" {
-		app.HandleEvent(EventKey{Kind: KeyRune, Rune: ch})
-	}
-	redraw, sideOut := app.HandleEvent(EventKey{Kind: KeyEnter})
+	app.HandleEvent(keyRune('@'))
+	typeString(app, "Review layout")
+	redraw, sideOut := app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEnter})
 	if !redraw {
 		t.Fatalf("expected redraw after submitting question")
 	}
@@ -169,9 +176,9 @@ func TestAskAgentCopiesToClipboardViaOSC52WhenNoAgentFound(t *testing.T) {
 
 func TestMouseMoveWithoutButtonDoesNotRedraw(t *testing.T) {
 	app := NewApp("/tmp/move.excalidraw", NewBoard(), "")
-	redraw, _ := app.HandleEvent(EventMouse{Action: MouseMove, Button: ButtonNone, Col: 12, Row: 8})
+	redraw, _ := app.HandleEvent(uv.MouseMotionEvent{X: 11, Y: 7, Button: uv.MouseNone})
 	if redraw {
-		t.Fatalf("MouseMove with no button held must not trigger redraw")
+		t.Fatalf("MouseMotionEvent with no button held must not trigger redraw")
 	}
 }
 
@@ -180,47 +187,47 @@ func TestColorsFillsResizeMarqueeArrowBindingDeleteAndZoom(t *testing.T) {
 	boardPath := filepath.Join(dir, "flow.excalidraw")
 	app := NewApp(boardPath, NewBoard(), "")
 
-	app.HandleEvent(EventKey{Kind: KeyRune, Rune: 'r'})
-	app.HandleEvent(EventMouse{Action: MousePress, Button: ButtonLeft, Col: 4, Row: 3})
-	app.HandleEvent(EventMouse{Action: MouseDrag, Button: ButtonLeft, Col: 16, Row: 8})
-	app.HandleEvent(EventMouse{Action: MouseRelease, Button: ButtonLeft, Col: 16, Row: 8})
+	app.HandleEvent(keyRune('r'))
+	app.HandleEvent(uv.MouseClickEvent{X: 3, Y: 2, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseMotionEvent{X: 15, Y: 7, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseReleaseEvent{X: 15, Y: 7, Button: uv.MouseLeft})
 	box1ID := app.SingleSelectedID()
 	if box1ID == "" {
 		t.Fatal("box1 not selected")
 	}
 
-	app.HandleEvent(EventKey{Kind: KeyRune, Rune: '4'})
-	app.HandleEvent(EventKey{Kind: KeyRune, Rune: 'b'})
+	app.HandleEvent(keyRune('4'))
+	app.HandleEvent(keyRune('b'))
 	if el := app.Board.Elements[app.Board.FindIndex(box1ID)]; el.StrokeColor != PaletteColors[3] || el.FillStyle != "hachure" || el.BackgroundColor != PaletteFillColors[3] {
 		t.Fatalf("unexpected color/fill after '4'+'b': %+v", el)
 	}
-	app.HandleEvent(EventKey{Kind: KeyRune, Rune: 'b'})
+	app.HandleEvent(keyRune('b'))
 	if el := app.Board.Elements[app.Board.FindIndex(box1ID)]; el.FillStyle != "solid" {
 		t.Fatalf("expected solid fill, got %q", el.FillStyle)
 	}
-	app.HandleEvent(EventKey{Kind: KeyRune, Rune: 'b'})
+	app.HandleEvent(keyRune('b'))
 	if el := app.Board.Elements[app.Board.FindIndex(box1ID)]; el.BackgroundColor != "transparent" {
 		t.Fatalf("expected transparent fill on third 'b', got %q", el.BackgroundColor)
 	}
 
-	app.HandleEvent(EventMouse{Action: MousePress, Button: ButtonLeft, Col: 16, Row: 8})
-	app.HandleEvent(EventMouse{Action: MouseDrag, Button: ButtonLeft, Col: 20, Row: 10})
-	app.HandleEvent(EventMouse{Action: MouseRelease, Button: ButtonLeft, Col: 20, Row: 10})
+	app.HandleEvent(uv.MouseClickEvent{X: 15, Y: 7, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseMotionEvent{X: 19, Y: 9, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseReleaseEvent{X: 19, Y: 9, Button: uv.MouseLeft})
 	b1 := app.Board.Elements[app.Board.FindIndex(box1ID)].Bounds()
 	if b1.Width() < 120 {
 		t.Fatalf("expected SE handle drag to widen box1, got width=%.1f", b1.Width())
 	}
 
-	app.HandleEvent(EventKey{Kind: KeyRune, Rune: 'o'})
-	app.HandleEvent(EventMouse{Action: MousePress, Button: ButtonLeft, Col: 34, Row: 3})
-	app.HandleEvent(EventMouse{Action: MouseDrag, Button: ButtonLeft, Col: 48, Row: 10})
-	app.HandleEvent(EventMouse{Action: MouseRelease, Button: ButtonLeft, Col: 48, Row: 10})
+	app.HandleEvent(keyRune('o'))
+	app.HandleEvent(uv.MouseClickEvent{X: 33, Y: 2, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseMotionEvent{X: 47, Y: 9, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseReleaseEvent{X: 47, Y: 9, Button: uv.MouseLeft})
 	box2ID := app.SingleSelectedID()
 
-	app.HandleEvent(EventKey{Kind: KeyRune, Rune: 'a'})
-	app.HandleEvent(EventMouse{Action: MousePress, Button: ButtonLeft, Col: 20, Row: 6})
-	app.HandleEvent(EventMouse{Action: MouseDrag, Button: ButtonLeft, Col: 34, Row: 6})
-	app.HandleEvent(EventMouse{Action: MouseRelease, Button: ButtonLeft, Col: 34, Row: 6})
+	app.HandleEvent(keyRune('a'))
+	app.HandleEvent(uv.MouseClickEvent{X: 19, Y: 5, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseMotionEvent{X: 33, Y: 5, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseReleaseEvent{X: 33, Y: 5, Button: uv.MouseLeft})
 	arrID := app.SingleSelectedID()
 	arr := app.Board.Elements[app.Board.FindIndex(arrID)]
 	if arr.StartBinding == nil || arr.StartBinding.ElementID != box1ID {
@@ -230,22 +237,22 @@ func TestColorsFillsResizeMarqueeArrowBindingDeleteAndZoom(t *testing.T) {
 		t.Fatalf("expected arrow end bound to %s, got %+v", box2ID, arr.EndBinding)
 	}
 
-	app.HandleEvent(EventMouse{Action: MousePress, Button: ButtonLeft, Col: 1, Row: 1})
-	app.HandleEvent(EventMouse{Action: MouseDrag, Button: ButtonLeft, Col: 55, Row: 15})
-	app.HandleEvent(EventMouse{Action: MouseRelease, Button: ButtonLeft, Col: 55, Row: 15})
+	app.HandleEvent(uv.MouseClickEvent{X: 0, Y: 0, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseMotionEvent{X: 54, Y: 14, Button: uv.MouseLeft})
+	app.HandleEvent(uv.MouseReleaseEvent{X: 54, Y: 14, Button: uv.MouseLeft})
 	if len(app.SelectedIDList()) != 3 {
 		t.Fatalf("expected marquee to select 3 elements, got %d", len(app.SelectedIDList()))
 	}
 
-	px, py := app.CellToCanvasPx(25, 10)
+	px, py := app.CellToCanvasPx(24, 9)
 	before := app.View.ToWorld(px, py)
-	app.HandleEvent(EventMouse{Action: MouseWheelUp, Col: 25, Row: 10, Mods: Modifiers{Ctrl: true}})
+	app.HandleEvent(uv.MouseWheelEvent{X: 24, Y: 9, Button: uv.MouseWheelUp, Mod: uv.ModCtrl})
 	after := app.View.ToWorld(px, py)
 	if before.Distance(after) > 1e-6 || app.View.Zoom <= 1.0 {
 		t.Fatalf("expected zoom around pointer invariant: before=%+v after=%+v zoom=%v", before, after, app.View.Zoom)
 	}
 
-	app.HandleEvent(EventKey{Kind: KeyDelete})
+	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyDelete})
 	if app.Board.ActiveCount() != 0 {
 		t.Fatalf("expected 0 active elements after delete, got %d", app.Board.ActiveCount())
 	}
