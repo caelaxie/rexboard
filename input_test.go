@@ -263,3 +263,17 @@ func TestRunSessionDecodesWireInputRendersSynchronizedFramesAndCleansUp(t *testi
 		t.Fatalf("expected clean teardown with KittyDeleteAll, alt-screen exit, and cursor show")
 	}
 }
+
+func TestNewAppMatchesRexMerinoLightBeforeTerminalReportsBackground(t *testing.T) {
+	app := NewApp(filepath.Join(t.TempDir(), "theme.excalidraw"), NewBoard(), "")
+
+	var renderer CanvasRenderer
+	img := renderer.Render(app.Board, app.View, app.Theme, 40, 20, RenderOverlay{})
+	if got := img.RGBAAt(5, 5); got != (color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}) {
+		t.Fatalf("expected Merino Light white paper, got %+v", got)
+	}
+	style := app.StatusStyle()
+	if style.Fg != (color.RGBA{R: 0x1f, G: 0x23, B: 0x28, A: 0xff}) || style.Bg != (color.RGBA{R: 0xf6, G: 0xf8, B: 0xfa, A: 0xff}) {
+		t.Fatalf("expected Merino Light status row, got fg %+v bg %+v", style.Fg, style.Bg)
+	}
+}

@@ -44,27 +44,35 @@ func FillColorForStroke(stroke string) string {
 }
 
 type Theme struct {
-	Paper  color.RGBA
-	Ink    color.RGBA
-	Accent color.RGBA
-	IsDark bool
+	Paper    color.RGBA
+	Ink      color.RGBA
+	Accent   color.RGBA
+	StatusFg color.RGBA
+	StatusBg color.RGBA
+	IsDark   bool
 }
 
+// LightTheme and DarkTheme mirror Rex's Merino Light and Merino Dark terminal
+// themes so the board matches the panes around it.
 func LightTheme() Theme {
 	return Theme{
-		Paper:  color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff},
-		Ink:    color.RGBA{R: 0x1e, G: 0x1e, B: 0x1e, A: 0xff},
-		Accent: color.RGBA{R: 0x3b, G: 0x5b, B: 0xdb, A: 0xff},
-		IsDark: false,
+		Paper:    color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff},
+		Ink:      color.RGBA{R: 0x1f, G: 0x23, B: 0x28, A: 0xff},
+		Accent:   color.RGBA{R: 0x09, G: 0x69, B: 0xda, A: 0xff},
+		StatusFg: color.RGBA{R: 0x1f, G: 0x23, B: 0x28, A: 0xff},
+		StatusBg: color.RGBA{R: 0xf6, G: 0xf8, B: 0xfa, A: 0xff},
+		IsDark:   false,
 	}
 }
 
 func DarkTheme() Theme {
 	return Theme{
-		Paper:  color.RGBA{R: 0x18, G: 0x19, B: 0x1e, A: 0xff},
-		Ink:    color.RGBA{R: 0xe9, G: 0xec, B: 0xef, A: 0xff},
-		Accent: color.RGBA{R: 0x74, G: 0x8f, B: 0xfc, A: 0xff},
-		IsDark: true,
+		Paper:    color.RGBA{R: 0x0d, G: 0x11, B: 0x17, A: 0xff},
+		Ink:      color.RGBA{R: 0xe6, G: 0xed, B: 0xf3, A: 0xff},
+		Accent:   color.RGBA{R: 0x2f, G: 0x81, B: 0xf7, A: 0xff},
+		StatusFg: color.RGBA{R: 0xe6, G: 0xed, B: 0xf3, A: 0xff},
+		StatusBg: color.RGBA{R: 0x16, G: 0x1b, B: 0x22, A: 0xff},
+		IsDark:   true,
 	}
 }
 

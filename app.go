@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"image/color"
 	"math"
 	"os"
 	"path/filepath"
@@ -193,7 +192,7 @@ func NewApp(absPath string, board Board, agentBlock string) *App {
 		Mode:        ModeNormal{},
 		Gesture:     GestureIdle{},
 		View:        DefaultView(),
-		Theme:       DarkTheme(),
+		Theme:       LightTheme(),
 		ActiveColor: PaletteColors[0],
 		ActiveFill:  "",
 		Selected:    map[string]bool{},
@@ -1622,16 +1621,7 @@ func (a *App) StatusLinePlain() string {
 }
 
 func (a *App) StatusStyle() uv.Style {
-	if a.Theme.IsDark {
-		return uv.Style{
-			Fg: color.RGBA{R: 233, G: 236, B: 239, A: 255},
-			Bg: color.RGBA{R: 36, G: 38, B: 46, A: 255},
-		}
-	}
-	return uv.Style{
-		Fg: color.RGBA{R: 30, G: 30, B: 30, A: 255},
-		Bg: color.RGBA{R: 236, G: 239, B: 244, A: 255},
-	}
+	return uv.Style{Fg: a.Theme.StatusFg, Bg: a.Theme.StatusBg}
 }
 
 func (a *App) DrawStatus(scr uv.Screen) {
