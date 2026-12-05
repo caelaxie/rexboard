@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -27,6 +28,7 @@ func main() {
 func newApp() *cli.Command {
 	app := &cli.Command{
 		Name:         "rexboard",
+		Version:      buildVersion(),
 		Usage:        "A terminal whiteboard shared with a coding agent",
 		UsageText:    "rexboard [--agent BLOCK] [FILE]\nrexboard COMMAND [ARGS]",
 		ArgValidator: noExtraArgs,
@@ -83,6 +85,13 @@ func newApp() *cli.Command {
 	}
 	setUsageErrors(app)
 	return app
+}
+
+func buildVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "(devel)"
 }
 
 // setUsageErrors makes a usage error one line with a help hint, instead of

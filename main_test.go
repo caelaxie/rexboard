@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/caelaxie/rexboard/internal/agent"
@@ -58,5 +59,13 @@ func TestCommandsPrintToTheAppWriter(t *testing.T) {
 		if out, err := run(tc.args...); err != nil || out != tc.want {
 			t.Errorf("rexboard %v: got %q, %v, want %q", tc.args, out, err, tc.want)
 		}
+	}
+}
+
+func TestVersionPrintsBuildVersion(t *testing.T) {
+	out, err := run("--version")
+	version, ok := strings.CutPrefix(out, "rexboard version ")
+	if err != nil || !ok || strings.TrimSpace(version) == "" || strings.Count(out, "\n") != 1 {
+		t.Errorf("rexboard --version: got %q, %v", out, err)
 	}
 }
