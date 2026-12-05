@@ -1,0 +1,224 @@
+// Behavior tests and frame-render benchmark for the RGBA canvas renderer and PNG exporter.
+package main
+
+import (
+	"bytes"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func sampleBoardForRender() Board {
+	b := NewBoard()
+
+	rect := NewElement("rectangle", 40, 40, "#1e1e1e")
+	rect.ID = "box1"
+	rect.Seed = 101
+	rect.Width = 180
+	rect.Height = 90
+	rect.BackgroundColor = "#1971c2"
+	rect.FillStyle = "hachure"
+
+	label := NewElement("text", 80, 70, "#1e1e1e")
+	label.ID = "lbl1"
+	label.Seed = 102
+	label.Text = "API Gateway"
+	label.FontSize = 20
+	label.ContainerID = "box1"
+
+	ellipse := NewElement("ellipse", 340, 45, "#2f9e44")
+	ellipse.ID = "ell1"
+	ellipse.Seed = 103
+	ellipse.Width = 150
+	ellipse.Height = 80
+	ellipse.BackgroundColor = "#b2f2bb"
+	ellipse.FillStyle = "solid"
+
+	diamond := NewElement("diamond", 200, 210, "#f08c00")
+	diamond.ID = "dia1"
+	diamond.Seed = 104
+	diamond.Width = 140
+	diamond.Height = 90
+	diamond.StrokeStyle = "dashed"
+
+	arrow := NewElement("arrow", 220, 85, "#e03131")
+	arrow.ID = "arr1"
+	arrow.Seed = 105
+	arrow.Points = []Point{{X: 0, Y: 0}, {X: 120, Y: 0}}
+	arrow.StartBinding = &Binding{ElementID: "box1", Gap: 4}
+	arrow.EndBinding = &Binding{ElementID: "ell1", Gap: 4}
+
+	line := NewElement("line", 60, 220, "#9c36b5")
+	line.ID = "lin1"
+	line.Seed = 106
+	line.Points = []Point{{X: 0, Y: 0}, {X: 110, Y: 35}}
+
+	pen := NewElement("freedraw", 60, 300, "#1e1e1e")
+	pen.ID = "pen1"
+	pen.Seed = 107
+	pen.Points = []Point{{X: 0, Y: 0}, {X: 25, Y: -15}, {X: 55, Y: 10}, {X: 90, Y: -5}}
+
+	note := NewElement("text", 370, 230, "#1e1e1e")
+	note.ID = "txt1"
+	note.Seed = 108
+	note.Text = "Queue worker\n2 replicas"
+	note.FontSize = 18
+
+	unknown := NewElement("embeddable", 380, 310, "#1e1e1e")
+	unknown.ID = "unk1"
+	unknown.Seed = 109
+	unknown.Width = 110
+	unknown.Height = 50
+
+	b.Elements = []Element{rect, label, ellipse, diamond, arrow, line, pen, note, unknown}
+	b.RecenterLabel("box1")
+	b.Relink()
+	return b
+}
+
+func TestExportIsDeterministicForFixedSeedAndNonEmpty(t *testing.T) {
+	board := sampleBoardForRender()
+	dir := t.TempDir()
+	out1 := filepath.Join(dir, "out1.png")
+	out2 := filepath.Join(dir, "out2.png")
+
+	if err := ExportPNG(board, out1); err != nil {
+		t.Fatalf("ExportPNG 1: %v", err)
+	}
+	if err := ExportPNG(board, out2); err != nil {
+		t.Fatalf("ExportPNG 2: %v", err)
+	}
+
+	b1, err := os.ReadFile(out1)
+	if err != nil {
+		t.Fatalf("ReadFile out1: %v", err)
+	}
+	b2, err := os.ReadFile(out2)
+	if err != nil {
+		t.Fatalf("ReadFile out2: %v", err)
+	}
+	if len(b1) == 0 {
+		t.Fatalf("exported PNG is empty")
+	}
+	if !bytes.Equal(b1, b2) {
+		t.Fatalf("exports with identical seeds differed (%d vs %d bytes)", len(b1), len(b2))
+	}
+
+	img, err := png.Decode(bytes.NewReader(b1))
+	if err != nil {
+		t.Fatalf("png.Decode: %v", err)
+	}
+	bounds := img.Bounds()
+	if bounds.Dx() < 200 || bounds.Dy() < 200 {
+		t.Fatalf("unexpected image dimensions %dx%d", bounds.Dx(), bounds.Dy())
+	}
+
+	nonPaperPixels := 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r, g, b, _ := img.At(x, y).RGBA()
+			if r != 0xffff || g != 0xffff || b != 0xffff {
+				nonPaperPixels++
+			}
+		}
+	}
+	if nonPaperPixels < 500 {
+		t.Fatalf("expected visible strokes/fills/text, found only %d non-white pixels", nonPaperPixels)
+	}
+}
+
+func TestDarkThemeRendersDefaultInkLightOnDarkPaper(t *testing.T) {
+	board := NewBoard()
+	rect := NewElement("rectangle", 20, 20, "#000000")
+	rect.ID = "r1"
+	rect.Seed = 42
+	rect.Width = 120
+	rect.Height = 80
+	board.Elements = []Element{rect}
+
+	var renderer CanvasRenderer
+	theme := DarkTheme()
+	img := renderer.Render(board, DefaultView(), theme, 200, 140, RenderOverlay{})
+
+	lightPixels := 0
+	for i := 0; i < len(img.Pix); i += 4 {
+		if img.Pix[i] > 180 && img.Pix[i+1] > 180 && img.Pix[i+2] > 180 {
+			lightPixels++
+		}
+	}
+	if lightPixels < 50 {
+		t.Fatalf("expected light ink pixels on dark paper, got %d", lightPixels)
+	}
+}
+
+func BenchmarkRender1600x900(b *testing.B) {
+	board := sampleBoardForRender()
+	var renderer CanvasRenderer
+	theme := DarkTheme()
+	view := DefaultView()
+	overlay := RenderOverlay{
+		Selected:         map[string]bool{"box1": true},
+		SingleSelectedID: "box1",
+	}
+	// Warm up font cache and buffers.
+	renderer.Render(board, view, theme, 1600, 900, overlay)
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		img := renderer.Render(board, view, theme, 1600, 900, overlay)
+		if len(img.Pix) != 1600*900*4 {
+			b.Fatalf("unexpected pix size %d", len(img.Pix))
+		}
+	}
+}
+
+func TestKittyPresenterAlternatesImageIDsAndChunksZlibRGBA(t *testing.T) {
+	board := sampleBoardForRender()
+	var renderer CanvasRenderer
+	img := renderer.Render(board, DefaultView(), DarkTheme(), 320, 200, RenderOverlay{})
+
+	var presenter KittyPresenter
+	var frame1, frame2 bytes.Buffer
+	if err := presenter.Present(&frame1, img, 80, 24, "status one"); err != nil {
+		t.Fatalf("Present frame 1: %v", err)
+	}
+	if err := presenter.Present(&frame2, img, 80, 24, "status two"); err != nil {
+		t.Fatalf("Present frame 2: %v", err)
+	}
+
+	s1 := frame1.String()
+
+	if !bytes.HasPrefix(frame1.Bytes(), []byte("\x1b[?2026h\x1b[H\x1b_Ga=T,f=32,o=z,s=320,v=200,i=1,c=80,r=23,C=1,q=2,")) {
+		t.Fatalf("frame 1 missing expected kitty header: %q", s1[:min(len(s1), 96)])
+	}
+	if !bytes.HasSuffix(frame1.Bytes(), []byte("\x1b[24;1H\x1b[2Kstatus one\x1b[?2026l")) {
+		t.Fatalf("frame 1 missing status row and sync end")
+	}
+	if bytes.Contains(frame1.Bytes(), []byte("a=d,d=I")) {
+		t.Fatalf("frame 1 should not delete a previous image")
+	}
+
+	idxPlace2 := bytes.Index(frame2.Bytes(), []byte("a=T,f=32,o=z,s=320,v=200,i=2,c=80,r=23"))
+	idxDel1 := bytes.Index(frame2.Bytes(), []byte("\x1b_Ga=d,d=I,i=1,q=2\x1b\\"))
+	if idxPlace2 < 0 || idxDel1 < 0 || idxDel1 <= idxPlace2 {
+		t.Fatalf("frame 2 must place i=2 before deleting i=1 (place=%d, del=%d)", idxPlace2, idxDel1)
+	}
+}
+
+func BenchmarkKittyPresent1600x900(b *testing.B) {
+	board := sampleBoardForRender()
+	var renderer CanvasRenderer
+	img := renderer.Render(board, DefaultView(), DarkTheme(), 1600, 900, RenderOverlay{})
+	var presenter KittyPresenter
+	var sink bytes.Buffer
+	_ = presenter.Present(&sink, img, 200, 57, "status")
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		sink.Reset()
+		if err := presenter.Present(&sink, img, 200, 57, "status"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

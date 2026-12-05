@@ -1341,10 +1341,7 @@ var (
 	fontFaceCache    = map[int]font.Face{}
 )
 
-func getFontFace(pxSize float64) font.Face {
-	sz := max(6, min(256, int(math.Round(pxSize))))
-	fontFaceMu.Lock()
-	defer fontFaceMu.Unlock()
+func ensureFontFaceLocked(sz int) font.Face {
 	if face, ok := fontFaceCache[sz]; ok {
 		return face
 	}
@@ -1377,21 +1374,8 @@ func MeasureText(text string, fontSize float64) (float64, float64) {
 	fontFaceMu.Lock()
 	defer fontFaceMu.Unlock()
 
-	parsedGoFontOnce.Do(func() {
-		parsedGoFont, _ = opentype.Parse(goregular.TTF)
-	})
 	sz := max(6, min(256, int(math.Round(fontSize))))
-	face, ok := fontFaceCache[sz]
-	if !ok && parsedGoFont != nil {
-		if f, err := opentype.NewFace(parsedGoFont, &opentype.FaceOptions{
-			Size:    float64(sz),
-			DPI:     72,
-			Hinting: font.HintingFull,
-		}); err == nil {
-			face = f
-			fontFaceCache[sz] = f
-		}
-	}
+	face := ensureFontFaceLocked(sz)
 
 	scale := fontSize / float64(sz)
 	maxWidth := 0.0
