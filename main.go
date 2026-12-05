@@ -2,11 +2,13 @@
 package main
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/urfave/cli/v3"
 
 	"github.com/caelaxie/rexboard/internal/agent"
 	"github.com/caelaxie/rexboard/internal/board"
@@ -15,56 +17,110 @@ import (
 	"github.com/caelaxie/rexboard/internal/tui"
 )
 
-const usageText = `Usage:
-  rexboard [--agent BLOCK] [FILE]   Open interactive whiteboard
-  rexboard path [DIR]               Print default board path for directory
-  rexboard open [FILE]              Open board in a Rex split to the right
-  rexboard export FILE OUT.png      Render board to a light-paper PNG
-  rexboard guide                    Print how a coding agent reads and edits the board
-  rexboard skill install [--force]  Install the rexboard skill for coding agents
-  rexboard skill uninstall          Remove the rexboard skill
-`
-
 func main() {
-	if err := runCLI(os.Args[1:]); err != nil {
+	if err := newApp().Run(context.Background(), os.Args); err != nil {
 		fmt.Fprintf(os.Stderr, "rexboard: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func runCLI(args []string) error {
-	if len(args) > 0 {
-		switch args[0] {
-		case "-h", "--help", "help":
-			fmt.Print(usageText)
-			return nil
-		case "path":
-			return cmdPath(args[1:])
-		case "open":
-			return cmdOpen(args[1:])
-		case "export":
-			return cmdExport(args[1:])
-		case "guide":
-			return cmdGuide(args[1:])
-		case "skill":
-			return cmdSkill(args[1:])
-		}
+func newApp() *cli.Command {
+	app := &cli.Command{
+		Name:         "rexboard",
+		Usage:        "A terminal whiteboard shared with a coding agent",
+		UsageText:    "rexboard [--agent BLOCK] [FILE]\nrexboard COMMAND [ARGS]",
+		ArgValidator: noExtraArgs,
+		Arguments:    []cli.Argument{&cli.StringArg{Name: "FILE"}},
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "agent", Local: true, Usage: "Rex `BLOCK` of the agent pane that receives @ prompts"},
+		},
+		Action: interactive,
+		Commands: []*cli.Command{
+			{
+				Name:      "path",
+				Usage:     "Print the default board path for a directory",
+				Arguments: []cli.Argument{&cli.StringArg{Name: "DIR"}},
+				Action:    printPath,
+			},
+			{
+				Name:      "open",
+				Usage:     "Open a board in a Rex split to the right",
+				Arguments: []cli.Argument{&cli.StringArg{Name: "FILE"}},
+				Action:    open,
+			},
+			{
+				Name:  "export",
+				Usage: "Render a board to a light-paper PNG",
+				Arguments: []cli.Argument{
+					&cli.StringArg{Name: "FILE", Required: true},
+					&cli.StringArg{Name: "OUT.png", Required: true},
+				},
+				Action: export,
+			},
+			{
+				Name:   "guide",
+				Usage:  "Print how a coding agent reads and edits the board",
+				Action: guide,
+			},
+			{
+				Name:  "skill",
+				Usage: "Install or remove the rexboard skill for coding agents",
+				Commands: []*cli.Command{
+					{
+						Name:   "install",
+						Usage:  "Install the rexboard skill",
+						Flags:  []cli.Flag{&cli.BoolFlag{Name: "force", Usage: "replace a SKILL.md that rexboard did not install"}},
+						Action: skillAction,
+					},
+					{
+						Name:   "uninstall",
+						Usage:  "Remove the rexboard skill",
+						Action: skillAction,
+					},
+				},
+			},
+		},
 	}
-	return cmdInteractive(args)
+	setUsageErrors(app)
+	return app
 }
 
-func cmdPath(args []string) error {
-	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Println("Usage: rexboard path [DIR]")
+// setUsageErrors makes a usage error one line with a help hint, instead of
+// urfave/cli's message plus full help. OnUsageError is not inherited, so every
+// command needs it.
+func setUsageErrors(cmd *cli.Command) {
+	cmd.OnUsageError = func(_ context.Context, cmd *cli.Command, err error, _ bool) error {
+		return withHelpHint(cmd, err)
+	}
+	for _, sub := range cmd.Commands {
+		setUsageErrors(sub)
+	}
+}
+
+func withHelpHint(cmd *cli.Command, err error) error {
+	return fmt.Errorf("%w, see %q", err, cmd.FullName()+" --help")
+}
+
+// noExtraArgs is inherited by every subcommand. urfave/cli leaves surplus
+// positional arguments in cmd.Args() instead of rejecting them.
+func noExtraArgs(_ context.Context, cmd *cli.Command) error {
+	if cmd.NArg() <= len(cmd.Arguments) {
 		return nil
 	}
-	if len(args) > 1 {
-		return errors.New("usage: rexboard path [DIR]")
+	return withHelpHint(cmd, fmt.Errorf("unexpected argument %q", cmd.Args().Get(len(cmd.Arguments))))
+}
+
+func interactive(_ context.Context, cmd *cli.Command) error {
+	absPath, err := board.ResolvePath(cmd.StringArg("FILE"))
+	if err != nil {
+		return err
 	}
-	dir := ""
-	if len(args) == 1 {
-		dir = args[0]
-	} else {
+	return tui.Run(absPath, cmd.String("agent"))
+}
+
+func printPath(_ context.Context, cmd *cli.Command) error {
+	dir := cmd.StringArg("DIR")
+	if dir == "" {
 		cwd, err := os.Getwd()
 		if err != nil {
 			return err
@@ -75,23 +131,12 @@ func cmdPath(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(p)
+	fmt.Fprintln(cmd.Root().Writer, p)
 	return nil
 }
 
-func cmdOpen(args []string) error {
-	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Println("Usage: rexboard open [FILE]")
-		return nil
-	}
-	if len(args) > 1 {
-		return errors.New("usage: rexboard open [FILE]")
-	}
-	fileArg := ""
-	if len(args) == 1 {
-		fileArg = args[0]
-	}
-	absPath, err := board.ResolvePath(fileArg)
+func open(_ context.Context, cmd *cli.Command) error {
+	absPath, err := board.ResolvePath(cmd.StringArg("FILE"))
 	if err != nil {
 		return err
 	}
@@ -105,61 +150,12 @@ func cmdOpen(args []string) error {
 	if err := agent.OpenBoardInRex(absPath, selfExe); err != nil {
 		return err
 	}
-	fmt.Println(absPath)
+	fmt.Fprintln(cmd.Root().Writer, absPath)
 	return nil
 }
 
-func cmdGuide(args []string) error {
-	if len(args) > 0 {
-		return errors.New("usage: rexboard guide")
-	}
-	fmt.Print(agent.Guide())
-	return nil
-}
-
-func cmdSkill(args []string) error {
-	const usage = "usage: rexboard skill install [--force] | rexboard skill uninstall"
-	if len(args) == 0 {
-		return errors.New(usage)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	dirs := skill.Dirs(home, os.Getenv)
-	var report []string
-	switch {
-	case args[0] == "install" && len(args) == 1:
-		report = skill.Install(dirs, false)
-	case args[0] == "install" && len(args) == 2 && args[1] == "--force":
-		report = skill.Install(dirs, true)
-	case args[0] == "uninstall" && len(args) == 1:
-		report = skill.Uninstall(dirs)
-	default:
-		return errors.New(usage)
-	}
-	incomplete := false
-	for _, line := range report {
-		fmt.Println(line)
-		if strings.HasPrefix(line, "failed: ") || (args[0] == "install" && strings.HasPrefix(line, "skipped: ")) {
-			incomplete = true
-		}
-	}
-	if incomplete {
-		return fmt.Errorf("skill %s did not finish", args[0])
-	}
-	return nil
-}
-
-func cmdExport(args []string) error {
-	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Println("Usage: rexboard export FILE OUT.png")
-		return nil
-	}
-	if len(args) != 2 {
-		return errors.New("usage: rexboard export FILE OUT.png")
-	}
-	inPath, outPath := args[0], args[1]
+func export(_ context.Context, cmd *cli.Command) error {
+	inPath := cmd.StringArg("FILE")
 	data, err := os.ReadFile(inPath)
 	if err != nil {
 		return err
@@ -168,46 +164,36 @@ func cmdExport(args []string) error {
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", inPath, err)
 	}
-	return render.ExportPNG(b, outPath)
+	return render.ExportPNG(b, cmd.StringArg("OUT.png"))
 }
 
-func cmdInteractive(args []string) error {
-	var agentBlock string
-	var positional []string
+func guide(_ context.Context, cmd *cli.Command) error {
+	fmt.Fprint(cmd.Root().Writer, agent.Guide())
+	return nil
+}
 
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "-h" || arg == "--help":
-			fmt.Print(usageText)
-			return nil
-		case arg == "--agent" || arg == "-agent":
-			if i+1 >= len(args) {
-				return errors.New("--agent requires a BLOCK argument")
-			}
-			i++
-			agentBlock = args[i]
-		case strings.HasPrefix(arg, "--agent="):
-			agentBlock = strings.TrimPrefix(arg, "--agent=")
-		case strings.HasPrefix(arg, "-agent="):
-			agentBlock = strings.TrimPrefix(arg, "-agent=")
-		case strings.HasPrefix(arg, "-"):
-			return fmt.Errorf("unknown flag %q", arg)
-		default:
-			positional = append(positional, arg)
-		}
-	}
-	if len(positional) > 1 {
-		return errors.New("usage: rexboard [--agent BLOCK] [FILE]")
-	}
-
-	fileArg := ""
-	if len(positional) == 1 {
-		fileArg = positional[0]
-	}
-	absPath, err := board.ResolvePath(fileArg)
+func skillAction(_ context.Context, cmd *cli.Command) error {
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	return tui.Run(absPath, agentBlock)
+	dirs := skill.Dirs(home, os.Getenv)
+	install := cmd.Name == "install"
+	var report []string
+	if install {
+		report = skill.Install(dirs, cmd.Bool("force"))
+	} else {
+		report = skill.Uninstall(dirs)
+	}
+	incomplete := false
+	for _, line := range report {
+		fmt.Fprintln(cmd.Root().Writer, line)
+		if strings.HasPrefix(line, "failed: ") || (install && strings.HasPrefix(line, "skipped: ")) {
+			incomplete = true
+		}
+	}
+	if incomplete {
+		return fmt.Errorf("skill %s did not finish", cmd.Name)
+	}
+	return nil
 }
