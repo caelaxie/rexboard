@@ -180,9 +180,12 @@ func NewElement(elemType string, x, y float64, strokeColor string) Element {
 		FillStyle:       "solid",
 		StrokeWidth:     2,
 		StrokeStyle:     "solid",
-		Seed:            randomSeed(),
-		GroupIDs:        []string{},
-		raw:             map[string]json.RawMessage{},
+		Seed:     randomSeed(),
+		GroupIDs: []string{},
+		raw: map[string]json.RawMessage{
+			"versionNonce": json.RawMessage(fmt.Sprintf("%d", randomSeed())),
+			"updated":      json.RawMessage(fmt.Sprintf("%d", time.Now().UnixMilli())),
+		},
 	}
 	if elemType == "text" {
 		el.FontSize = DefaultFontSize
@@ -482,8 +485,8 @@ func (e Element) MarshalJSON() ([]byte, error) {
 	setDefault("frameId", nil)
 	setDefault("roundness", nil)
 	setDefault("version", 1)
-	setDefault("versionNonce", randomSeed())
-	setDefault("updated", time.Now().UnixMilli())
+	setDefault("versionNonce", seed)
+	setDefault("updated", 1)
 	setDefault("link", nil)
 	setDefault("locked", false)
 

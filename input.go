@@ -95,6 +95,15 @@ type EventCellSize struct {
 
 func (EventCellSize) isInputEvent() {}
 
+type EventResize struct {
+	Cols     int
+	Rows     int
+	WidthPx  int
+	HeightPx int
+}
+
+func (EventResize) isInputEvent() {}
+
 const (
 	pasteStartSeq = "\x1b[200~"
 	pasteEndSeq   = "\x1b[201~"

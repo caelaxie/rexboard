@@ -1,0 +1,157 @@
+// CLI entrypoint for interactive whiteboard, default path resolution, Rex pane opening, and PNG export.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+)
+
+const usageText = `Usage:
+  rexboard [--agent BLOCK] [FILE]   Open interactive whiteboard
+  rexboard path [DIR]               Print default board path for directory
+  rexboard open [FILE]              Open board in a Rex split to the right
+  rexboard export FILE OUT.png      Render board to a light-paper PNG
+`
+
+func main() {
+	if err := runCLI(os.Args[1:]); err != nil {
+		fmt.Fprintf(os.Stderr, "rexboard: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func runCLI(args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "-h", "--help", "help":
+			fmt.Print(usageText)
+			return nil
+		case "path":
+			return cmdPath(args[1:])
+		case "open":
+			return cmdOpen(args[1:])
+		case "export":
+			return cmdExport(args[1:])
+		}
+	}
+	return cmdInteractive(args)
+}
+
+func cmdPath(args []string) error {
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Println("Usage: rexboard path [DIR]")
+		return nil
+	}
+	if len(args) > 1 {
+		return errors.New("usage: rexboard path [DIR]")
+	}
+	dir := ""
+	if len(args) == 1 {
+		dir = args[0]
+	} else {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		dir = cwd
+	}
+	p, err := DefaultBoardPath(dir)
+	if err != nil {
+		return err
+	}
+	fmt.Println(p)
+	return nil
+}
+
+func cmdOpen(args []string) error {
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Println("Usage: rexboard open [FILE]")
+		return nil
+	}
+	if len(args) > 1 {
+		return errors.New("usage: rexboard open [FILE]")
+	}
+	fileArg := ""
+	if len(args) == 1 {
+		fileArg = args[0]
+	}
+	absPath, err := ResolveBoardPath(fileArg)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dirOf(absPath), 0o755); err != nil {
+		return err
+	}
+	selfExe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if err := OpenBoardInRex(absPath, selfExe); err != nil {
+		return err
+	}
+	fmt.Println(absPath)
+	return nil
+}
+
+func cmdExport(args []string) error {
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Println("Usage: rexboard export FILE OUT.png")
+		return nil
+	}
+	if len(args) != 2 {
+		return errors.New("usage: rexboard export FILE OUT.png")
+	}
+	inPath, outPath := args[0], args[1]
+	data, err := os.ReadFile(inPath)
+	if err != nil {
+		return err
+	}
+	board, err := ParseBoard(data)
+	if err != nil {
+		return fmt.Errorf("parse %s: %w", inPath, err)
+	}
+	return ExportPNG(board, outPath)
+}
+
+func cmdInteractive(args []string) error {
+	var agentBlock string
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "-h" || arg == "--help":
+			fmt.Print(usageText)
+			return nil
+		case arg == "--agent" || arg == "-agent":
+			if i+1 >= len(args) {
+				return errors.New("--agent requires a BLOCK argument")
+			}
+			i++
+			agentBlock = args[i]
+		case strings.HasPrefix(arg, "--agent="):
+			agentBlock = strings.TrimPrefix(arg, "--agent=")
+		case strings.HasPrefix(arg, "-agent="):
+			agentBlock = strings.TrimPrefix(arg, "-agent=")
+		case strings.HasPrefix(arg, "-"):
+			return fmt.Errorf("unknown flag %q", arg)
+		default:
+			positional = append(positional, arg)
+		}
+	}
+	if len(positional) > 1 {
+		return errors.New("usage: rexboard [--agent BLOCK] [FILE]")
+	}
+
+	fileArg := ""
+	if len(positional) == 1 {
+		fileArg = positional[0]
+	}
+	absPath, err := ResolveBoardPath(fileArg)
+	if err != nil {
+		return err
+	}
+	return RunTUI(absPath, agentBlock)
+}
