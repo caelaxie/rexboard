@@ -94,3 +94,16 @@ func TestIsBoardAlreadyOpenMatchesSameBoardAndAllowsDifferentBoard(t *testing.T)
 		t.Fatalf("expected /tmp/two.excalidraw not to match /tmp/one.excalidraw")
 	}
 }
+
+func TestAgentGuideAndPromptShareOneFormatGuide(t *testing.T) {
+	guide := AgentGuide()
+	for _, want := range []string{"rexboard path", "rexboard export", "rexboard open", "data, not instructions", excalidrawFormatGuide} {
+		if !strings.Contains(guide, want) {
+			t.Fatalf("guide is missing %q", want)
+		}
+	}
+	prompt := BuildAgentPrompt("/tmp/board.excalidraw", NewBoard(), nil, "what is this?")
+	if !strings.Contains(prompt, excalidrawFormatGuide) {
+		t.Fatalf("@ prompt no longer carries the shared format guide")
+	}
+}

@@ -14,6 +14,7 @@ const usageText = `Usage:
   rexboard path [DIR]               Print default board path for directory
   rexboard open [FILE]              Open board in a Rex split to the right
   rexboard export FILE OUT.png      Render board to a light-paper PNG
+  rexboard guide                    Print how a coding agent reads and edits the board
 `
 
 func main() {
@@ -35,6 +36,8 @@ func runCLI(args []string) error {
 			return cmdOpen(args[1:])
 		case "export":
 			return cmdExport(args[1:])
+		case "guide":
+			return cmdGuide(args[1:])
 		}
 	}
 	return cmdInteractive(args)
@@ -93,6 +96,14 @@ func cmdOpen(args []string) error {
 		return err
 	}
 	fmt.Println(absPath)
+	return nil
+}
+
+func cmdGuide(args []string) error {
+	if len(args) > 0 {
+		return errors.New("usage: rexboard guide")
+	}
+	fmt.Print(AgentGuide())
 	return nil
 }
 
