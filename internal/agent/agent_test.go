@@ -117,7 +117,7 @@ func TestBuildAgentPromptContainsPathGuideExportGuardBoundsSelectionAndQuestion(
 }
 
 func TestSelectAgentBlockFiltersShellsEditorsAndRexboard(t *testing.T) {
-	blocks := []RexPlacedBlock{
+	blocks := []rexPlacedBlock{
 		{BlockID: "block:self", Label: "Board", FgName: "rexboard"},
 		{BlockID: "block:shell", Label: "shell", FgName: "-zsh"},
 		{BlockID: "block:editor", Label: "vim", FgName: "nvim"},
@@ -125,30 +125,30 @@ func TestSelectAgentBlockFiltersShellsEditorsAndRexboard(t *testing.T) {
 		{BlockID: "block:agent1", Label: "claude", FgName: "claude"},
 	}
 
-	got, status, ok := SelectAgentBlock(blocks, "block:self", "")
+	got, status, ok := selectAgentBlock(blocks, "block:self", "")
 	if !ok || got.BlockID != "block:agent1" {
 		t.Fatalf("expected single agent block:agent1, got ok=%v block=%+v status=%q", ok, got, status)
 	}
 
-	_, status, ok = SelectAgentBlock(blocks[:4], "block:self", "")
+	_, status, ok = selectAgentBlock(blocks[:4], "block:self", "")
 	if ok || !strings.Contains(status, "0 agent panes") {
 		t.Fatalf("expected 0 agent status, got ok=%v status=%q", ok, status)
 	}
 
-	multi := append(blocks, RexPlacedBlock{BlockID: "block:agent2", Label: "droid", FgName: "droid"})
-	_, status, ok = SelectAgentBlock(multi, "block:self", "")
+	multi := append(blocks, rexPlacedBlock{BlockID: "block:agent2", Label: "droid", FgName: "droid"})
+	_, status, ok = selectAgentBlock(multi, "block:self", "")
 	if ok || !strings.Contains(status, "2 agent panes") {
 		t.Fatalf("expected 2 agent panes status, got ok=%v status=%q", ok, status)
 	}
 
-	forced, status, ok := SelectAgentBlock(multi, "block:self", "agent2")
+	forced, status, ok := selectAgentBlock(multi, "block:self", "agent2")
 	if !ok || forced.BlockID != "block:agent2" {
 		t.Fatalf("expected --agent suffix to pick block:agent2, got ok=%v block=%+v status=%q", ok, forced, status)
 	}
 }
 
 func TestIsBoardAlreadyOpenMatchesSameBoardAndAllowsDifferentBoard(t *testing.T) {
-	blocks := []RexPlacedBlock{
+	blocks := []rexPlacedBlock{
 		{
 			BlockID: "block:b1",
 			Label:   "Board",
@@ -156,10 +156,10 @@ func TestIsBoardAlreadyOpenMatchesSameBoardAndAllowsDifferentBoard(t *testing.T)
 			FgName:  "rexboard",
 		},
 	}
-	if !IsBoardAlreadyOpen(blocks, "/tmp/one.excalidraw") {
+	if !isBoardAlreadyOpen(blocks, "/tmp/one.excalidraw") {
 		t.Fatalf("expected /tmp/one.excalidraw to be detected as already open")
 	}
-	if IsBoardAlreadyOpen(blocks, "/tmp/two.excalidraw") {
+	if isBoardAlreadyOpen(blocks, "/tmp/two.excalidraw") {
 		t.Fatalf("expected /tmp/two.excalidraw not to match /tmp/one.excalidraw")
 	}
 }

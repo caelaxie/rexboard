@@ -20,33 +20,33 @@ import (
 
 func TestUVMouseEventsDriveDrawingStatusBarIgnorePanAndWheel(t *testing.T) {
 	dir := t.TempDir()
-	app := NewApp(filepath.Join(dir, "mouse.excalidraw"), board.New(), "")
+	app := newApp(filepath.Join(dir, "mouse.excalidraw"), board.New(), "")
 
-	app.HandleEvent(keyRune('r'))
-	if redraw, _ := app.HandleEvent(uv.MouseClickEvent{X: 10, Y: app.Rows - 1, Button: uv.MouseLeft}); redraw {
+	app.handleEvent(keyRune('r'))
+	if redraw, _ := app.handleEvent(uv.MouseClickEvent{X: 10, Y: app.Rows - 1, Button: uv.MouseLeft}); redraw {
 		t.Fatalf("click on bottom status row (Y=%d) must be ignored", app.Rows-1)
 	}
 	if app.Board.ActiveCount() != 0 {
 		t.Fatalf("status-row click created an element")
 	}
 
-	app.HandleEvent(uv.MouseClickEvent{X: 2, Y: 2, Button: uv.MouseLeft})
-	app.HandleEvent(uv.MouseMotionEvent{X: 14, Y: 8, Button: uv.MouseLeft})
-	app.HandleEvent(uv.MouseReleaseEvent{X: 14, Y: 8, Button: uv.MouseLeft})
-	if app.Board.ActiveCount() != 1 || app.Tool != ToolSelect {
+	app.handleEvent(uv.MouseClickEvent{X: 2, Y: 2, Button: uv.MouseLeft})
+	app.handleEvent(uv.MouseMotionEvent{X: 14, Y: 8, Button: uv.MouseLeft})
+	app.handleEvent(uv.MouseReleaseEvent{X: 14, Y: 8, Button: uv.MouseLeft})
+	if app.Board.ActiveCount() != 1 || app.Tool != toolSelect {
 		t.Fatalf("expected 1 rectangle and select tool, got count=%d tool=%v", app.Board.ActiveCount(), app.Tool)
 	}
 
 	origX, origY := app.View.X, app.View.Y
-	app.HandleEvent(uv.MouseClickEvent{X: 10, Y: 10, Button: uv.MouseMiddle})
-	app.HandleEvent(uv.MouseMotionEvent{X: 20, Y: 15, Button: uv.MouseMiddle})
-	app.HandleEvent(uv.MouseReleaseEvent{X: 20, Y: 15, Button: uv.MouseMiddle})
+	app.handleEvent(uv.MouseClickEvent{X: 10, Y: 10, Button: uv.MouseMiddle})
+	app.handleEvent(uv.MouseMotionEvent{X: 20, Y: 15, Button: uv.MouseMiddle})
+	app.handleEvent(uv.MouseReleaseEvent{X: 20, Y: 15, Button: uv.MouseMiddle})
 	if app.View.X >= origX || app.View.Y >= origY {
 		t.Fatalf("expected middle-button drag to pan view negatively, got (%v,%v) from (%v,%v)", app.View.X, app.View.Y, origX, origY)
 	}
 
 	xBeforeShiftWheel := app.View.X
-	app.HandleEvent(uv.MouseWheelEvent{X: 10, Y: 10, Button: uv.MouseWheelDown, Mod: uv.ModShift})
+	app.handleEvent(uv.MouseWheelEvent{X: 10, Y: 10, Button: uv.MouseWheelDown, Mod: uv.ModShift})
 	if app.View.X <= xBeforeShiftWheel {
 		t.Fatalf("expected shift+wheel down to pan horizontally right, got X=%v (was %v)", app.View.X, xBeforeShiftWheel)
 	}
@@ -54,46 +54,46 @@ func TestUVMouseEventsDriveDrawingStatusBarIgnorePanAndWheel(t *testing.T) {
 
 func TestUVKeyPasteBackgroundAndGeometryEventsUpdateAppBehavior(t *testing.T) {
 	dir := t.TempDir()
-	app := NewApp(filepath.Join(dir, "events.excalidraw"), board.New(), "")
+	app := newApp(filepath.Join(dir, "events.excalidraw"), board.New(), "")
 
-	app.HandleEvent(uv.BackgroundColorEvent{Color: color.RGBA{R: 0xf8, G: 0xf9, B: 0xfa, A: 0xff}})
+	app.handleEvent(uv.BackgroundColorEvent{Color: color.RGBA{R: 0xf8, G: 0xf9, B: 0xfa, A: 0xff}})
 	if app.Theme.IsDark {
 		t.Fatalf("expected light theme for #f8f9fa terminal background")
 	}
-	app.HandleEvent(uv.BackgroundColorEvent{Color: color.RGBA{R: 0x1e, G: 0x20, B: 0x24, A: 0xff}})
+	app.handleEvent(uv.BackgroundColorEvent{Color: color.RGBA{R: 0x1e, G: 0x20, B: 0x24, A: 0xff}})
 	if !app.Theme.IsDark || app.Theme.Paper != (color.RGBA{R: 0x1e, G: 0x20, B: 0x24, A: 0xff}) {
 		t.Fatalf("expected dark theme matching #1e2024, got %+v", app.Theme)
 	}
 
-	app.HandleEvent(uv.WindowSizeEvent{Width: 100, Height: 30})
-	app.HandleEvent(uv.CellSizeEvent{Width: 10, Height: 20})
-	if cw, ch := app.CanvasPixelSize(); cw != 1000 || ch != 580 {
+	app.handleEvent(uv.WindowSizeEvent{Width: 100, Height: 30})
+	app.handleEvent(uv.CellSizeEvent{Width: 10, Height: 20})
+	if cw, ch := app.canvasPixelSize(); cw != 1000 || ch != 580 {
 		t.Fatalf("expected canvas 1000x580 for 100x29 cells at 10x20px, got %dx%d", cw, ch)
 	}
-	app.HandleEvent(uv.PixelSizeEvent{Width: 1200, Height: 720})
-	if cw, ch := app.CanvasPixelSize(); cw != 1200 || ch != 696 {
+	app.handleEvent(uv.PixelSizeEvent{Width: 1200, Height: 720})
+	if cw, ch := app.canvasPixelSize(); cw != 1200 || ch != 696 {
 		t.Fatalf("expected canvas 1200x696 after PixelSizeEvent, got %dx%d", cw, ch)
 	}
 
-	app.HandleEvent(keyRune('?'))
-	if _, ok := app.Mode.(ModeHelp); !ok {
-		t.Fatalf("expected ModeHelp after '?', got %T", app.Mode)
+	app.handleEvent(keyRune('?'))
+	if _, ok := app.Mode.(modeHelp); !ok {
+		t.Fatalf("expected modeHelp after '?', got %T", app.Mode)
 	}
-	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEscape})
-	if _, ok := app.Mode.(ModeNormal); !ok {
-		t.Fatalf("expected Esc to close ModeHelp, got %T", app.Mode)
+	app.handleEvent(uv.KeyPressEvent{Code: uv.KeyEscape})
+	if _, ok := app.Mode.(modeNormal); !ok {
+		t.Fatalf("expected Esc to close modeHelp, got %T", app.Mode)
 	}
 
-	app.HandleEvent(keyRune('t'))
-	app.HandleEvent(uv.MouseClickEvent{X: 8, Y: 6, Button: uv.MouseLeft})
-	if _, ok := app.Mode.(ModeTyping); !ok {
-		t.Fatalf("expected ModeTyping after text tool click, got %T", app.Mode)
+	app.handleEvent(keyRune('t'))
+	app.handleEvent(uv.MouseClickEvent{X: 8, Y: 6, Button: uv.MouseLeft})
+	if _, ok := app.Mode.(modeTyping); !ok {
+		t.Fatalf("expected modeTyping after text tool click, got %T", app.Mode)
 	}
-	app.HandleEvent(keyRune('画'))
-	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEnter, Mod: uv.ModShift})
-	app.HandleEvent(uv.PasteEvent{Content: "first\r\nsecond"})
-	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyBackspace})
-	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEnter})
+	app.handleEvent(keyRune('画'))
+	app.handleEvent(uv.KeyPressEvent{Code: uv.KeyEnter, Mod: uv.ModShift})
+	app.handleEvent(uv.PasteEvent{Content: "first\r\nsecond"})
+	app.handleEvent(uv.KeyPressEvent{Code: uv.KeyBackspace})
+	app.handleEvent(uv.KeyPressEvent{Code: uv.KeyEnter})
 
 	if app.Board.ActiveCount() != 1 {
 		t.Fatalf("expected 1 saved text element, got %d", app.Board.ActiveCount())
@@ -102,19 +102,19 @@ func TestUVKeyPasteBackgroundAndGeometryEventsUpdateAppBehavior(t *testing.T) {
 		t.Fatalf("unexpected saved text %q", got)
 	}
 
-	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEnter})
-	app.HandleEvent(uv.KeyPressEvent{Code: 'u', Mod: uv.ModCtrl})
-	app.HandleEvent(keyRune('X'))
-	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEscape})
+	app.handleEvent(uv.KeyPressEvent{Code: uv.KeyEnter})
+	app.handleEvent(uv.KeyPressEvent{Code: 'u', Mod: uv.ModCtrl})
+	app.handleEvent(keyRune('X'))
+	app.handleEvent(uv.KeyPressEvent{Code: uv.KeyEscape})
 	if got := app.Board.Elements[0].Text; got != "画\nfirst\nsecon" {
 		t.Fatalf("expected Esc after Ctrl+U edit to revert text, got %q", got)
 	}
 
-	app.HandleEvent(uv.KeyPressEvent{Code: 'z', Mod: uv.ModCtrl})
+	app.handleEvent(uv.KeyPressEvent{Code: 'z', Mod: uv.ModCtrl})
 	if app.Board.ActiveCount() != 0 {
 		t.Fatalf("expected Ctrl+Z to undo text creation, got %d elements", app.Board.ActiveCount())
 	}
-	app.HandleEvent(uv.KeyPressEvent{Code: 'y', Mod: uv.ModCtrl})
+	app.handleEvent(uv.KeyPressEvent{Code: 'y', Mod: uv.ModCtrl})
 	if app.Board.ActiveCount() != 1 {
 		t.Fatalf("expected Ctrl+Y to redo text creation, got %d elements", app.Board.ActiveCount())
 	}
@@ -124,14 +124,14 @@ func TestUVKeyPasteBackgroundAndGeometryEventsUpdateAppBehavior(t *testing.T) {
 		asked = prompt
 		return agent.DeliveryResult{Status: "Sent question."}
 	}
-	app.HandleEvent(keyRune('@'))
-	app.HandleEvent(uv.PasteEvent{Content: "why\nis this slow?"})
-	app.HandleEvent(uv.KeyPressEvent{Code: uv.KeyEnter})
+	app.handleEvent(keyRune('@'))
+	app.handleEvent(uv.PasteEvent{Content: "why\nis this slow?"})
+	app.handleEvent(uv.KeyPressEvent{Code: uv.KeyEnter})
 	if !strings.Contains(asked, "Question: why is this slow?") {
 		t.Fatalf("expected multiline paste in ModeAsking to flatten newlines, got %q", asked)
 	}
 
-	app.HandleEvent(uv.KeyPressEvent{Code: 'c', Mod: uv.ModCtrl})
+	app.handleEvent(uv.KeyPressEvent{Code: 'c', Mod: uv.ModCtrl})
 	if !app.Quit {
 		t.Fatalf("expected Ctrl+C to set Quit=true")
 	}
@@ -262,20 +262,20 @@ func TestRunSessionDecodesWireInputRendersSynchronizedFramesAndCleansUp(t *testi
 	}
 
 	all := bytes.Join(writes, nil)
-	if !bytes.Contains(all, []byte(KittyDeleteAll)) || !bytes.Contains(all, []byte("\x1b[?1049l")) || !bytes.Contains(all, []byte("\x1b[?25h")) {
-		t.Fatalf("expected clean teardown with KittyDeleteAll, alt-screen exit, and cursor show")
+	if !bytes.Contains(all, []byte(kittyDeleteAll)) || !bytes.Contains(all, []byte("\x1b[?1049l")) || !bytes.Contains(all, []byte("\x1b[?25h")) {
+		t.Fatalf("expected clean teardown with kittyDeleteAll, alt-screen exit, and cursor show")
 	}
 }
 
 func TestNewAppMatchesRexMerinoLightBeforeTerminalReportsBackground(t *testing.T) {
-	app := NewApp(filepath.Join(t.TempDir(), "theme.excalidraw"), board.New(), "")
+	app := newApp(filepath.Join(t.TempDir(), "theme.excalidraw"), board.New(), "")
 
 	var renderer render.CanvasRenderer
 	img := renderer.Render(app.Board, app.View, app.Theme, 40, 20, render.Overlay{})
 	if got := img.RGBAAt(5, 5); got != (color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}) {
 		t.Fatalf("expected Merino Light white paper, got %+v", got)
 	}
-	style := app.StatusStyle()
+	style := app.statusStyle()
 	if style.Fg != (color.RGBA{R: 0x1f, G: 0x23, B: 0x28, A: 0xff}) || style.Bg != (color.RGBA{R: 0xf6, G: 0xf8, B: 0xfa, A: 0xff}) {
 		t.Fatalf("expected Merino Light status row, got fg %+v bg %+v", style.Fg, style.Bg)
 	}

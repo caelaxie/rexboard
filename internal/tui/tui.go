@@ -55,7 +55,7 @@ func runSession(con uv.Console, absPath string, b board.Board, agentBlock string
 	}
 
 	defer func() {
-		_, _ = scr.WriteString(KittyDeleteAll)
+		_, _ = scr.WriteString(kittyDeleteAll)
 		scr.ShowCursor()
 		_ = term.Stop()
 	}()
@@ -70,31 +70,31 @@ func runSession(con uv.Console, absPath string, b board.Board, agentBlock string
 	scr.SetSynchronizedUpdates(true)
 	_, _ = scr.WriteString(ansi.RequestBackgroundColor + requestCellSizeSeq)
 
-	app := NewApp(absPath, b, agentBlock)
+	a := newApp(absPath, b, agentBlock)
 	if ws, err := term.GetWinsize(); err == nil && ws != nil {
 		if ws.Col > 0 && ws.Row > 0 {
-			app.HandleEvent(uv.WindowSizeEvent{Width: int(ws.Col), Height: int(ws.Row)})
+			a.handleEvent(uv.WindowSizeEvent{Width: int(ws.Col), Height: int(ws.Row)})
 		}
 		if ws.Xpixel > 0 && ws.Ypixel > 0 {
-			app.HandleEvent(uv.PixelSizeEvent{Width: int(ws.Xpixel), Height: int(ws.Ypixel)})
+			a.handleEvent(uv.PixelSizeEvent{Width: int(ws.Xpixel), Height: int(ws.Ypixel)})
 		}
 	}
 
-	if app.Board.ActiveCount() > 0 {
-		cw, ch := app.CanvasPixelSize()
-		vis := app.View.VisibleWorld(cw, ch)
-		if bounds, ok := app.Board.Bounds(); ok && !bounds.Intersects(vis) {
-			app.FitView()
+	if a.Board.ActiveCount() > 0 {
+		cw, ch := a.canvasPixelSize()
+		vis := a.View.VisibleWorld(cw, ch)
+		if bounds, ok := a.Board.Bounds(); ok && !bounds.Intersects(vis) {
+			a.fitView()
 		}
 	}
 
 	var renderer render.CanvasRenderer
-	var presenter KittyPresenter
+	var presenter kittyPresenter
 
 	renderFrame := func() error {
-		cw, ch := app.CanvasPixelSize()
-		img := renderer.Render(app.Board, app.View, app.Theme, cw, ch, app.BuildOverlay())
-		return PresentFrame(scr, &presenter, app, img)
+		cw, ch := a.canvasPixelSize()
+		img := renderer.Render(a.Board, a.View, a.Theme, cw, ch, a.buildOverlay())
+		return presentFrame(scr, &presenter, a, img)
 	}
 
 	if err := renderFrame(); err != nil {
@@ -115,11 +115,11 @@ func runSession(con uv.Console, absPath string, b board.Board, agentBlock string
 		if _, isWin := ev.(uv.WindowSizeEvent); isWin {
 			_, _ = scr.WriteString(requestCellSizeSeq)
 		}
-		return app.HandleEvent(ev)
+		return a.handleEvent(ev)
 	}
 
 	evCh := term.Events()
-	for !app.Quit {
+	for !a.Quit {
 		needRedraw := false
 		var sideOut strings.Builder
 
@@ -137,7 +137,7 @@ func runSession(con uv.Console, absPath string, b board.Board, agentBlock string
 			}
 			sideOut.WriteString(s)
 		drainEvents:
-			for !app.Quit {
+			for !a.Quit {
 				select {
 				case more, ok := <-evCh:
 					if !ok {
@@ -154,20 +154,20 @@ func runSession(con uv.Console, absPath string, b board.Board, agentBlock string
 			}
 
 		case <-syncTicker.C:
-			if app.CheckDiskSync() {
+			if a.checkDiskSync() {
 				needRedraw = true
 			}
 		}
 
 		if sideOut.Len() > 0 {
 			_, _ = scr.WriteString(sideOut.String())
-			if app.Quit || !needRedraw {
+			if a.Quit || !needRedraw {
 				if err := scr.Flush(); err != nil {
 					return err
 				}
 			}
 		}
-		if app.Quit {
+		if a.Quit {
 			break
 		}
 		if needRedraw {

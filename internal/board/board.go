@@ -22,10 +22,11 @@ import (
 )
 
 const (
-	DefaultInk      = "#1e1e1e"
 	DefaultFontSize = 20.0
 	LineLeading     = 1.25
-	DefaultBindGap  = 4.0
+
+	defaultInk     = "#1e1e1e"
+	defaultBindGap = 4.0
 )
 
 var ErrEmptyFile = errors.New("board file is empty")
@@ -35,7 +36,6 @@ type Point struct {
 	Y float64
 }
 
-func (p Point) Add(o Point) Point { return Point{X: p.X + o.X, Y: p.Y + o.Y} }
 func (p Point) Sub(o Point) Point { return Point{X: p.X - o.X, Y: p.Y - o.Y} }
 
 func (p Point) Distance(o Point) float64 {
@@ -90,7 +90,7 @@ func RectAround(a, b Point) Rect {
 func (r Rect) Width() float64  { return r.X1 - r.X0 }
 func (r Rect) Height() float64 { return r.Y1 - r.Y0 }
 
-func (r Rect) Center() Point {
+func (r Rect) center() Point {
 	return Point{X: (r.X0 + r.X1) / 2, Y: (r.Y0 + r.Y1) / 2}
 }
 
@@ -98,7 +98,7 @@ func (r Rect) Grow(by float64) Rect {
 	return Rect{X0: r.X0 - by, Y0: r.Y0 - by, X1: r.X1 + by, Y1: r.Y1 + by}
 }
 
-func (r Rect) Union(o Rect) Rect {
+func (r Rect) union(o Rect) Rect {
 	return Rect{
 		X0: min(r.X0, o.X0),
 		Y0: min(r.Y0, o.Y0),
@@ -107,7 +107,7 @@ func (r Rect) Union(o Rect) Rect {
 	}
 }
 
-func (r Rect) ContainsPoint(p Point) bool {
+func (r Rect) containsPoint(p Point) bool {
 	return p.X >= r.X0 && p.X <= r.X1 && p.Y >= r.Y0 && p.Y <= r.Y1
 }
 
@@ -115,7 +115,7 @@ func (r Rect) Intersects(o Rect) bool {
 	return r.X0 <= o.X1 && r.X1 >= o.X0 && r.Y0 <= o.Y1 && r.Y1 >= o.Y0
 }
 
-func (r Rect) MapPoint(p Point, to Rect) Point {
+func (r Rect) mapPoint(p Point, to Rect) Point {
 	mapAxis := func(v, a0, aw, b0, bw float64) float64 {
 		if math.Abs(aw) < 1e-9 {
 			return v - a0 + b0
@@ -134,7 +134,7 @@ type Binding struct {
 	Gap       float64 `json:"gap"`
 }
 
-type BoundElement struct {
+type boundElement struct {
 	ID   string `json:"id"`
 	Type string `json:"type"`
 }
@@ -159,16 +159,16 @@ type Element struct {
 	ContainerID     string
 	StartBinding    *Binding
 	EndBinding      *Binding
-	BoundElements   []BoundElement
-	GroupIDs        []string
 	IsDeleted       bool
 
-	raw map[string]json.RawMessage
+	boundElements []boundElement
+	groupIDs      []string
+	raw           map[string]json.RawMessage
 }
 
 func NewElement(elemType string, x, y float64, strokeColor string) Element {
 	if strokeColor == "" {
-		strokeColor = DefaultInk
+		strokeColor = defaultInk
 	}
 	el := Element{
 		ID:              newID(),
@@ -181,7 +181,7 @@ func NewElement(elemType string, x, y float64, strokeColor string) Element {
 		StrokeWidth:     2,
 		StrokeStyle:     "solid",
 		Seed:            randomSeed(),
-		GroupIDs:        []string{},
+		groupIDs:        []string{},
 		raw: map[string]json.RawMessage{
 			"versionNonce": json.RawMessage(fmt.Sprintf("%d", randomSeed())),
 			"updated":      json.RawMessage(fmt.Sprintf("%d", time.Now().UnixMilli())),
@@ -209,11 +209,11 @@ func (e Element) Clone() Element {
 		b := *e.EndBinding
 		out.EndBinding = &b
 	}
-	if e.BoundElements != nil {
-		out.BoundElements = append([]BoundElement(nil), e.BoundElements...)
+	if e.boundElements != nil {
+		out.boundElements = append([]boundElement(nil), e.boundElements...)
 	}
-	if e.GroupIDs != nil {
-		out.GroupIDs = append([]string(nil), e.GroupIDs...)
+	if e.groupIDs != nil {
+		out.groupIDs = append([]string(nil), e.groupIDs...)
 	}
 	if e.raw != nil {
 		out.raw = make(map[string]json.RawMessage, len(e.raw))
@@ -228,7 +228,7 @@ func (e Element) IsAttachableShape() bool {
 	return e.Type == "rectangle" || e.Type == "ellipse" || e.Type == "diamond"
 }
 
-func (e Element) IsLinear() bool {
+func (e Element) isLinear() bool {
 	return e.Type == "arrow" || e.Type == "line" || e.Type == "freedraw"
 }
 
@@ -317,13 +317,13 @@ func (e *Element) UnmarshalJSON(data []byte) error {
 
 	el := Element{
 		Type:            elemType,
-		StrokeColor:     DefaultInk,
+		StrokeColor:     defaultInk,
 		BackgroundColor: "transparent",
 		FillStyle:       "solid",
 		StrokeWidth:     2,
 		StrokeStyle:     "solid",
 		Seed:            1,
-		GroupIDs:        []string{},
+		groupIDs:        []string{},
 		IsDeleted:       isDeleted,
 		raw:             raw,
 	}
@@ -417,12 +417,12 @@ func (e *Element) UnmarshalJSON(data []byte) error {
 		}
 	}
 	if v, ok := raw["boundElements"]; ok && !isJSONNull(v) {
-		_ = json.Unmarshal(v, &el.BoundElements)
+		_ = json.Unmarshal(v, &el.boundElements)
 	}
 	if v, ok := raw["groupIds"]; ok && !isJSONNull(v) {
 		var g []string
 		if json.Unmarshal(v, &g) == nil && g != nil {
-			el.GroupIDs = g
+			el.groupIDs = g
 		}
 	}
 
@@ -457,7 +457,7 @@ func (e Element) MarshalJSON() ([]byte, error) {
 	}
 	strokeColor := e.StrokeColor
 	if strokeColor == "" {
-		strokeColor = DefaultInk
+		strokeColor = defaultInk
 	}
 	bgColor := e.BackgroundColor
 	if bgColor == "" {
@@ -475,7 +475,7 @@ func (e Element) MarshalJSON() ([]byte, error) {
 	if strokeStyle == "" {
 		strokeStyle = "solid"
 	}
-	groups := e.GroupIDs
+	groups := e.groupIDs
 	if groups == nil {
 		groups = []string{}
 	}
@@ -491,7 +491,7 @@ func (e Element) MarshalJSON() ([]byte, error) {
 	setDefault("locked", false)
 
 	width, height := e.Width, e.Height
-	if e.IsLinear() && len(e.Points) > 0 {
+	if e.isLinear() && len(e.Points) > 0 {
 		ext := PointsExtent(e.Points)
 		width = ext.Width()
 		height = ext.Height()
@@ -519,13 +519,13 @@ func (e Element) MarshalJSON() ([]byte, error) {
 	set("groupIds", groups)
 	set("isDeleted", e.IsDeleted)
 
-	if len(e.BoundElements) > 0 {
-		set("boundElements", e.BoundElements)
+	if len(e.boundElements) > 0 {
+		set("boundElements", e.boundElements)
 	} else {
 		set("boundElements", nil)
 	}
 
-	if e.IsLinear() || len(e.Points) > 0 {
+	if e.isLinear() || len(e.Points) > 0 {
 		pts := e.Points
 		if pts == nil {
 			pts = []Point{}
@@ -582,7 +582,7 @@ func (e Element) MarshalJSON() ([]byte, error) {
 }
 
 func (e Element) Frame() Rect {
-	if e.IsLinear() {
+	if e.isLinear() {
 		if len(e.Points) == 0 {
 			return Rect{X0: e.X, Y0: e.Y, X1: e.X, Y1: e.Y}
 		}
@@ -609,7 +609,7 @@ func (e Element) Frame() Rect {
 }
 
 func (e Element) Center() Point {
-	return e.Frame().Center()
+	return e.Frame().center()
 }
 
 func (e Element) Bounds() Rect {
@@ -617,7 +617,7 @@ func (e Element) Bounds() Rect {
 	if e.Angle == 0 {
 		return f
 	}
-	c := f.Center()
+	c := f.center()
 	corners := [4]Point{
 		Point{X: f.X0, Y: f.Y0}.Rotate(c, e.Angle),
 		Point{X: f.X1, Y: f.Y0}.Rotate(c, e.Angle),
@@ -627,7 +627,7 @@ func (e Element) Bounds() Rect {
 	return PointsExtent(corners[:])
 }
 
-func (e Element) LocalPolygon() []Point {
+func (e Element) localPolygon() []Point {
 	f := e.Frame()
 	w, h := f.Width(), f.Height()
 	switch e.Type {
@@ -661,7 +661,7 @@ func (e Element) LocalPolygon() []Point {
 }
 
 func (e Element) WorldPolygon() []Point {
-	poly := e.LocalPolygon()
+	poly := e.localPolygon()
 	if e.Angle == 0 {
 		return poly
 	}
@@ -685,7 +685,7 @@ func (e Element) WorldPoints() []Point {
 	return pts
 }
 
-func (e *Element) SetWorldPoints(world []Point) {
+func (e *Element) setWorldPoints(world []Point) {
 	if len(world) == 0 {
 		return
 	}
@@ -702,12 +702,12 @@ func (e *Element) SetWorldPoints(world []Point) {
 	e.Angle = 0
 }
 
-func (e Element) Hit(p Point, slack float64) bool {
+func (e Element) hit(p Point, slack float64) bool {
 	if e.IsDeleted {
 		return false
 	}
 	local := p.Rotate(e.Center(), -e.Angle)
-	if e.IsLinear() {
+	if e.isLinear() {
 		if len(e.Points) == 0 {
 			return local.Distance(Point{X: e.X, Y: e.Y}) <= slack
 		}
@@ -718,7 +718,7 @@ func (e Element) Hit(p Point, slack float64) bool {
 		for i := 0; i+1 < len(e.Points); i++ {
 			a := Point{X: e.X + e.Points[i].X, Y: e.Y + e.Points[i].Y}
 			b := Point{X: e.X + e.Points[i+1].X, Y: e.Y + e.Points[i+1].Y}
-			if DistanceToSegment(local, a, b) <= slack {
+			if distanceToSegment(local, a, b) <= slack {
 				return true
 			}
 		}
@@ -727,22 +727,22 @@ func (e Element) Hit(p Point, slack float64) bool {
 
 	switch e.Type {
 	case "diamond", "ellipse":
-		poly := e.LocalPolygon()
+		poly := e.localPolygon()
 		if pointInPolygon(local, poly) {
 			return true
 		}
 		for i := 0; i+1 < len(poly); i++ {
-			if DistanceToSegment(local, poly[i], poly[i+1]) <= slack {
+			if distanceToSegment(local, poly[i], poly[i+1]) <= slack {
 				return true
 			}
 		}
 		return false
 	default:
-		return e.Frame().Grow(slack).ContainsPoint(local)
+		return e.Frame().Grow(slack).containsPoint(local)
 	}
 }
 
-func (e Element) EdgePointToward(from Point, gap float64) Point {
+func (e Element) edgePointToward(from Point, gap float64) Point {
 	to := e.Center()
 	if from.Distance(to) < 1e-9 {
 		f := e.Bounds()
@@ -777,7 +777,7 @@ func (e Element) EdgePointToward(from Point, gap float64) Point {
 }
 
 func (e *Element) Stretch(from, to Rect) {
-	origin := from.MapPoint(Point{X: e.X, Y: e.Y}, to)
+	origin := from.mapPoint(Point{X: e.X, Y: e.Y}, to)
 	sx := 1.0
 	if from.Width() > 1e-9 {
 		sx = to.Width() / from.Width()
@@ -788,7 +788,7 @@ func (e *Element) Stretch(from, to Rect) {
 	}
 	e.X = origin.X
 	e.Y = origin.Y
-	if e.IsLinear() {
+	if e.isLinear() {
 		for i := range e.Points {
 			e.Points[i].X *= sx
 			e.Points[i].Y *= sy
@@ -1022,7 +1022,7 @@ func (b Board) Bounds() (Rect, bool) {
 			r = eb
 			has = true
 		} else {
-			r = r.Union(eb)
+			r = r.union(eb)
 		}
 	}
 	return r, has
@@ -1033,7 +1033,7 @@ func (b Board) Hit(p Point, slack float64) int {
 		if b.Elements[i].IsDeleted {
 			continue
 		}
-		if b.Elements[i].Hit(p, slack) {
+		if b.Elements[i].hit(p, slack) {
 			if cid := b.Elements[i].ContainerID; cid != "" {
 				if cIdx := b.FindIndex(cid); cIdx >= 0 {
 					return cIdx
@@ -1045,13 +1045,13 @@ func (b Board) Hit(p Point, slack float64) int {
 	return -1
 }
 
-func (b Board) HitAttachableShape(p Point, slack float64, excludeID string) int {
+func (b Board) hitAttachableShape(p Point, slack float64, excludeID string) int {
 	for i := len(b.Elements) - 1; i >= 0; i-- {
 		e := &b.Elements[i]
 		if e.IsDeleted || e.ID == excludeID || !e.IsAttachableShape() {
 			continue
 		}
-		if e.Hit(p, slack) {
+		if e.hit(p, slack) {
 			return i
 		}
 	}
@@ -1073,19 +1073,19 @@ func (b *Board) AttachArrowEnds(arrowIdx int, slack float64) {
 
 	el.StartBinding = nil
 	el.EndBinding = nil
-	if sIdx := b.HitAttachableShape(world[0], slack, el.ID); sIdx >= 0 {
+	if sIdx := b.hitAttachableShape(world[0], slack, el.ID); sIdx >= 0 {
 		el.StartBinding = &Binding{
 			ElementID: b.Elements[sIdx].ID,
 			Focus:     0,
-			Gap:       DefaultBindGap,
+			Gap:       defaultBindGap,
 		}
 	}
-	if eIdx := b.HitAttachableShape(world[len(world)-1], slack, el.ID); eIdx >= 0 {
+	if eIdx := b.hitAttachableShape(world[len(world)-1], slack, el.ID); eIdx >= 0 {
 		if el.StartBinding == nil || el.StartBinding.ElementID != b.Elements[eIdx].ID {
 			el.EndBinding = &Binding{
 				ElementID: b.Elements[eIdx].ID,
 				Focus:     0,
-				Gap:       DefaultBindGap,
+				Gap:       defaultBindGap,
 			}
 		}
 	}
@@ -1117,9 +1117,9 @@ func (b *Board) SnapArrowToBindings(arrowIdx int) {
 		}
 		gap := el.StartBinding.Gap
 		if gap <= 0 {
-			gap = DefaultBindGap
+			gap = defaultBindGap
 		}
-		world[0] = startShape.EdgePointToward(target, gap)
+		world[0] = startShape.edgePointToward(target, gap)
 	}
 	if endShape != nil {
 		target := world[len(world)-2]
@@ -1128,11 +1128,11 @@ func (b *Board) SnapArrowToBindings(arrowIdx int) {
 		}
 		gap := el.EndBinding.Gap
 		if gap <= 0 {
-			gap = DefaultBindGap
+			gap = defaultBindGap
 		}
-		world[len(world)-1] = endShape.EdgePointToward(target, gap)
+		world[len(world)-1] = endShape.edgePointToward(target, gap)
 	}
-	el.SetWorldPoints(world)
+	el.setWorldPoints(world)
 }
 
 func (b *Board) FollowBoundArrows(movedShapeIDs map[string]bool) {
@@ -1186,8 +1186,8 @@ func (b *Board) Relink() {
 		}
 	}
 
-	boundByTarget := make(map[string][]BoundElement)
-	addBound := func(targetID string, be BoundElement) {
+	boundByTarget := make(map[string][]boundElement)
+	addBound := func(targetID string, be boundElement) {
 		list := boundByTarget[targetID]
 		for _, existing := range list {
 			if existing.ID == be.ID {
@@ -1204,21 +1204,21 @@ func (b *Board) Relink() {
 		}
 		if el.StartBinding != nil {
 			if active[el.StartBinding.ElementID] {
-				addBound(el.StartBinding.ElementID, BoundElement{ID: el.ID, Type: el.Type})
+				addBound(el.StartBinding.ElementID, boundElement{ID: el.ID, Type: el.Type})
 			} else {
 				el.StartBinding = nil
 			}
 		}
 		if el.EndBinding != nil {
 			if active[el.EndBinding.ElementID] {
-				addBound(el.EndBinding.ElementID, BoundElement{ID: el.ID, Type: el.Type})
+				addBound(el.EndBinding.ElementID, boundElement{ID: el.ID, Type: el.Type})
 			} else {
 				el.EndBinding = nil
 			}
 		}
 		if el.ContainerID != "" {
 			if active[el.ContainerID] {
-				addBound(el.ContainerID, BoundElement{ID: el.ID, Type: "text"})
+				addBound(el.ContainerID, boundElement{ID: el.ID, Type: "text"})
 			} else {
 				el.ContainerID = ""
 			}
@@ -1230,7 +1230,7 @@ func (b *Board) Relink() {
 		if el.IsDeleted {
 			continue
 		}
-		el.BoundElements = boundByTarget[el.ID]
+		el.boundElements = boundByTarget[el.ID]
 	}
 }
 
@@ -1238,7 +1238,7 @@ func (e Element) Describe(board Board) string {
 	b := e.Bounds()
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s %s at (%.0f, %.0f) %.0fx%.0f", e.Type, e.ID, b.X0, b.Y0, b.Width(), b.Height())
-	if e.StrokeColor != "" && e.StrokeColor != DefaultInk {
+	if e.StrokeColor != "" && e.StrokeColor != defaultInk {
 		fmt.Fprintf(&sb, " stroke=%s", e.StrokeColor)
 	}
 	if e.BackgroundColor != "" && e.BackgroundColor != "transparent" {
@@ -1258,7 +1258,7 @@ func (e Element) Describe(board Board) string {
 	return sb.String()
 }
 
-func DistanceToSegment(p, a, b Point) float64 {
+func distanceToSegment(p, a, b Point) float64 {
 	dx, dy := b.X-a.X, b.Y-a.Y
 	lenSq := dx*dx + dy*dy
 	if lenSq == 0 {

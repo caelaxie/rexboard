@@ -15,10 +15,10 @@ import (
 
 const (
 	kittyChunkSize = 4096
-	KittyDeleteAll = "\x1b_Ga=d,d=a,q=2\x1b\\"
+	kittyDeleteAll = "\x1b_Ga=d,d=a,q=2\x1b\\"
 )
 
-type KittyPresenter struct {
+type kittyPresenter struct {
 	nextID int
 	prevID int
 	zbuf   bytes.Buffer
@@ -27,11 +27,11 @@ type KittyPresenter struct {
 	out    bytes.Buffer
 }
 
-// Encode writes Kitty graphics transmission chunks directly instead of
+// encode writes Kitty graphics transmission chunks directly instead of
 // charmbracelet/x/ansi/kitty.EncodeGraphics (charmbracelet/x#1016).
 // DECSC/DECRC (\x1b7 ... \x1b8) preserves TerminalScreen's cursor coordinates
 // across \x1b[H so subsequent relative status-row cursor moves stay aligned.
-func (p *KittyPresenter) Encode(w io.Writer, img *image.RGBA, cols, canvasRows int) error {
+func (p *kittyPresenter) encode(w io.Writer, img *image.RGBA, cols, canvasRows int) error {
 	if p.nextID == 0 {
 		p.nextID = 1
 	}
@@ -143,22 +143,22 @@ func (p *KittyPresenter) Encode(w io.Writer, img *image.RGBA, cols, canvasRows i
 	return err
 }
 
-func PresentFrame(scr *uv.TerminalScreen, presenter *KittyPresenter, app *App, img *image.RGBA) error {
-	cols := max(1, app.Cols)
-	rows := max(2, app.Rows)
+func presentFrame(scr *uv.TerminalScreen, presenter *kittyPresenter, a *app, img *image.RGBA) error {
+	cols := max(1, a.Cols)
+	rows := max(2, a.Rows)
 	if b := scr.Bounds(); b.Dx() != cols || b.Dy() != rows {
 		scr.Resize(cols, rows)
 		screen.Clear(scr)
 	}
-	app.DrawStatus(scr)
+	a.drawStatus(scr)
 	scr.Render()
-	if err := presenter.Encode(scr, img, cols, rows-1); err != nil {
+	if err := presenter.encode(scr, img, cols, rows-1); err != nil {
 		return err
 	}
 	return scr.Flush()
 }
 
-func OSC52Copy(text string) string {
+func osc52Copy(text string) string {
 	encoded := base64.StdEncoding.EncodeToString([]byte(text))
 	return fmt.Sprintf("\x1b]52;c;%s\x1b\\", encoded)
 }

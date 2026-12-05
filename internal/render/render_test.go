@@ -139,7 +139,7 @@ func TestDarkThemeRendersDefaultInkLightOnDarkPaper(t *testing.T) {
 	b.Elements = []board.Element{rect}
 
 	var renderer CanvasRenderer
-	theme := DarkTheme()
+	theme := darkTheme()
 	img := renderer.Render(b, DefaultView(), theme, 200, 140, Overlay{})
 
 	lightPixels := 0
@@ -156,7 +156,7 @@ func TestDarkThemeRendersDefaultInkLightOnDarkPaper(t *testing.T) {
 func BenchmarkRender1600x900(b *testing.B) {
 	bd := sampleBoardForRender()
 	var renderer CanvasRenderer
-	theme := DarkTheme()
+	theme := darkTheme()
 	view := DefaultView()
 	overlay := Overlay{
 		Selected:         map[string]bool{"box1": true},
@@ -292,7 +292,7 @@ func TestSampleBoard200ElementsCount(t *testing.T) {
 func BenchmarkRender200Elements1600x900(b *testing.B) {
 	bd := sampleBoard200Elements()
 	var renderer CanvasRenderer
-	theme := DarkTheme()
+	theme := darkTheme()
 	view := DefaultView()
 	overlay := Overlay{
 		Selected:         map[string]bool{"node-00": true},

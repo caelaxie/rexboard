@@ -204,22 +204,22 @@ func TestPresentFrameSynchronizesUVStatusRowAndDoubleBufferedKittyImage(t *testi
 	dark := render.ThemeFromBackground(0x0d, 0x11, 0x17)
 	img := renderer.Render(bd, render.DefaultView(), dark, 320, 200, render.Overlay{})
 
-	app := NewApp("/tmp/frame.excalidraw", bd, "")
+	app := newApp("/tmp/frame.excalidraw", bd, "")
 	app.Cols, app.Rows = 80, 24
 	app.Status = "status one"
 
 	var out bytes.Buffer
 	scr := newTestTerminalScreen(&out)
-	var presenter KittyPresenter
+	var presenter kittyPresenter
 
-	if err := PresentFrame(scr, &presenter, app, img); err != nil {
+	if err := presentFrame(scr, &presenter, app, img); err != nil {
 		t.Fatalf("PresentFrame 1: %v", err)
 	}
 	frame1 := append([]byte(nil), out.Bytes()...)
 	out.Reset()
 
 	app.Status = "status two"
-	if err := PresentFrame(scr, &presenter, app, img); err != nil {
+	if err := presentFrame(scr, &presenter, app, img); err != nil {
 		t.Fatalf("PresentFrame 2: %v", err)
 	}
 	frame2 := append([]byte(nil), out.Bytes()...)
@@ -250,7 +250,7 @@ func TestPresentFrameSynchronizesUVStatusRowAndDoubleBufferedKittyImage(t *testi
 	}
 
 	app.Cols, app.Rows = 100, 30
-	if err := PresentFrame(scr, &presenter, app, img); err != nil {
+	if err := presentFrame(scr, &presenter, app, img); err != nil {
 		t.Fatalf("PresentFrame resize: %v", err)
 	}
 	frameResize := out.Bytes()
@@ -272,19 +272,19 @@ func BenchmarkKittyPresent1600x900(b *testing.B) {
 	var renderer render.CanvasRenderer
 	dark := render.ThemeFromBackground(0x0d, 0x11, 0x17)
 	img := renderer.Render(bd, render.DefaultView(), dark, 1600, 900, render.Overlay{})
-	app := NewApp("/tmp/bench.excalidraw", bd, "")
+	app := newApp("/tmp/bench.excalidraw", bd, "")
 	app.Cols, app.Rows = 200, 57
 	app.Status = "status"
 
 	var sink bytes.Buffer
 	scr := newTestTerminalScreen(&sink)
-	var presenter KittyPresenter
-	_ = PresentFrame(scr, &presenter, app, img)
+	var presenter kittyPresenter
+	_ = presentFrame(scr, &presenter, app, img)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		sink.Reset()
-		if err := PresentFrame(scr, &presenter, app, img); err != nil {
+		if err := presentFrame(scr, &presenter, app, img); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -293,22 +293,22 @@ func BenchmarkKittyPresent1600x900(b *testing.B) {
 func BenchmarkFullFrame1600x900(b *testing.B) {
 	bd := sampleBoardForRender()
 	var renderer render.CanvasRenderer
-	var presenter KittyPresenter
-	app := NewApp("/tmp/bench.excalidraw", bd, "")
+	var presenter kittyPresenter
+	app := newApp("/tmp/bench.excalidraw", bd, "")
 	app.Cols, app.Rows = 200, 57
 	app.Selected["box1"] = true
-	overlay := app.BuildOverlay()
+	overlay := app.buildOverlay()
 
 	var sink bytes.Buffer
 	scr := newTestTerminalScreen(&sink)
 	img := renderer.Render(bd, app.View, app.Theme, 1600, 900, overlay)
-	_ = PresentFrame(scr, &presenter, app, img)
+	_ = presentFrame(scr, &presenter, app, img)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		sink.Reset()
 		img := renderer.Render(bd, app.View, app.Theme, 1600, 900, overlay)
-		if err := PresentFrame(scr, &presenter, app, img); err != nil {
+		if err := presentFrame(scr, &presenter, app, img); err != nil {
 			b.Fatal(err)
 		}
 		if sink.Len() == 0 {
@@ -320,22 +320,22 @@ func BenchmarkFullFrame1600x900(b *testing.B) {
 func BenchmarkFullFrame200Elements1600x900(b *testing.B) {
 	bd := sampleBoard200Elements()
 	var renderer render.CanvasRenderer
-	var presenter KittyPresenter
-	app := NewApp("/tmp/bench200.excalidraw", bd, "")
+	var presenter kittyPresenter
+	app := newApp("/tmp/bench200.excalidraw", bd, "")
 	app.Cols, app.Rows = 200, 57
 	app.Selected["node-00"] = true
-	overlay := app.BuildOverlay()
+	overlay := app.buildOverlay()
 
 	var sink bytes.Buffer
 	scr := newTestTerminalScreen(&sink)
 	img := renderer.Render(bd, app.View, app.Theme, 1600, 900, overlay)
-	_ = PresentFrame(scr, &presenter, app, img)
+	_ = presentFrame(scr, &presenter, app, img)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		sink.Reset()
 		img := renderer.Render(bd, app.View, app.Theme, 1600, 900, overlay)
-		if err := PresentFrame(scr, &presenter, app, img); err != nil {
+		if err := presentFrame(scr, &presenter, app, img); err != nil {
 			b.Fatal(err)
 		}
 		if sink.Len() == 0 {

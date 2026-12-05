@@ -19,59 +19,59 @@ import (
 	"github.com/charmbracelet/ultraviolet/screen"
 )
 
-const MaxUndoHistory = 200
+const maxUndoHistory = 200
 
-type Tool int
+type tool int
 
 const (
-	ToolSelect Tool = iota
-	ToolHand
-	ToolRect
-	ToolEllipse
-	ToolDiamond
-	ToolArrow
-	ToolLine
-	ToolPen
-	ToolText
-	ToolEraser
+	toolSelect tool = iota
+	toolHand
+	toolRect
+	toolEllipse
+	toolDiamond
+	toolArrow
+	toolLine
+	toolPen
+	toolText
+	toolEraser
 )
 
-func (t Tool) Name() string {
+func (t tool) name() string {
 	switch t {
-	case ToolSelect:
+	case toolSelect:
 		return "select"
-	case ToolHand:
+	case toolHand:
 		return "hand"
-	case ToolRect:
+	case toolRect:
 		return "rect"
-	case ToolEllipse:
+	case toolEllipse:
 		return "ellipse"
-	case ToolDiamond:
+	case toolDiamond:
 		return "diamond"
-	case ToolArrow:
+	case toolArrow:
 		return "arrow"
-	case ToolLine:
+	case toolLine:
 		return "line"
-	case ToolPen:
+	case toolPen:
 		return "pen"
-	case ToolText:
+	case toolText:
 		return "text"
-	case ToolEraser:
+	case toolEraser:
 		return "eraser"
 	default:
 		return "select"
 	}
 }
 
-type Mode interface {
+type mode interface {
 	isMode()
 }
 
-type ModeNormal struct{}
+type modeNormal struct{}
 
-func (ModeNormal) isMode() {}
+func (modeNormal) isMode() {}
 
-type ModeTyping struct {
+type modeTyping struct {
 	TargetID     string
 	IsContainer  bool
 	OriginalText string
@@ -80,44 +80,44 @@ type ModeTyping struct {
 	Buffer       string
 }
 
-func (ModeTyping) isMode() {}
+func (modeTyping) isMode() {}
 
-type ModeAsking struct {
+type modeAsking struct {
 	Buffer string
 }
 
-func (ModeAsking) isMode() {}
+func (modeAsking) isMode() {}
 
-type ModeHelp struct{}
+type modeHelp struct{}
 
-func (ModeHelp) isMode() {}
+func (modeHelp) isMode() {}
 
-type Gesture interface {
+type gesture interface {
 	isGesture()
 }
 
-type GestureIdle struct{}
+type gestureIdle struct{}
 
-func (GestureIdle) isGesture() {}
+func (gestureIdle) isGesture() {}
 
-type GestureDrawing struct {
+type gestureDrawing struct {
 	ElementID  string
 	StartWorld board.Point
 	PreBoard   board.Board
 }
 
-func (GestureDrawing) isGesture() {}
+func (gestureDrawing) isGesture() {}
 
-type GestureMoving struct {
+type gestureMoving struct {
 	StartWorld board.Point
 	LastWorld  board.Point
 	PreBoard   board.Board
 	Moved      bool
 }
 
-func (GestureMoving) isGesture() {}
+func (gestureMoving) isGesture() {}
 
-type GestureResizing struct {
+type gestureResizing struct {
 	ElementID   string
 	Handle      render.Handle
 	OrigBounds  board.Rect
@@ -126,39 +126,39 @@ type GestureResizing struct {
 	Changed     bool
 }
 
-func (GestureResizing) isGesture() {}
+func (gestureResizing) isGesture() {}
 
-type GestureMarquee struct {
+type gestureMarquee struct {
 	StartWorld    board.Point
 	CurWorld      board.Point
 	Additive      bool
 	BaseSelection map[string]bool
 }
 
-func (GestureMarquee) isGesture() {}
+func (gestureMarquee) isGesture() {}
 
-type GesturePanning struct {
+type gesturePanning struct {
 	StartPxX float64
 	StartPxY float64
 	OrigView render.View
 }
 
-func (GesturePanning) isGesture() {}
+func (gesturePanning) isGesture() {}
 
-type GestureErasing struct {
+type gestureErasing struct {
 	PreBoard   board.Board
 	DeletedAny bool
 }
 
-func (GestureErasing) isGesture() {}
+func (gestureErasing) isGesture() {}
 
-type App struct {
+type app struct {
 	FilePath    string
 	AgentBlock  string
 	Board       board.Board
-	Tool        Tool
-	Mode        Mode
-	Gesture     Gesture
+	Tool        tool
+	Mode        mode
+	Gesture     gesture
 	View        render.View
 	Theme       render.Theme
 	ActiveColor string
@@ -186,14 +186,14 @@ type App struct {
 	DeliverFn func(prompt string, forceBlock string) agent.DeliveryResult
 }
 
-func NewApp(absPath string, b board.Board, agentBlock string) *App {
-	app := &App{
+func newApp(absPath string, b board.Board, agentBlock string) *app {
+	a := &app{
 		FilePath:    absPath,
 		AgentBlock:  agentBlock,
 		Board:       b,
-		Tool:        ToolSelect,
-		Mode:        ModeNormal{},
-		Gesture:     GestureIdle{},
+		Tool:        toolSelect,
+		Mode:        modeNormal{},
+		Gesture:     gestureIdle{},
 		View:        render.DefaultView(),
 		Theme:       render.LightTheme(),
 		ActiveColor: render.PaletteColors[0],
@@ -206,11 +206,11 @@ func NewApp(absPath string, b board.Board, agentBlock string) *App {
 		NowFn:       time.Now,
 		DeliverFn:   agent.Deliver,
 	}
-	app.recordDiskStamp()
-	return app
+	a.recordDiskStamp()
+	return a
 }
 
-func (a *App) CanvasPixelSize() (int, int) {
+func (a *app) canvasPixelSize() (int, int) {
 	cols := max(1, a.Cols)
 	canvasRows := max(1, a.Rows-1)
 	cw := max(4, a.CellW)
@@ -218,18 +218,13 @@ func (a *App) CanvasPixelSize() (int, int) {
 	return cols * cw, canvasRows * ch
 }
 
-func (a *App) CellToCanvasPx(x, y int) (float64, float64) {
+func (a *app) cellToCanvasPx(x, y int) (float64, float64) {
 	cw := float64(max(4, a.CellW))
 	ch := float64(max(8, a.CellH))
 	return (float64(x) + 0.5) * cw, (float64(y) + 0.5) * ch
 }
 
-func (a *App) CellToWorld(x, y int) board.Point {
-	px, py := a.CellToCanvasPx(x, y)
-	return a.View.ToWorld(px, py)
-}
-
-func (a *App) SingleSelectedID() string {
+func (a *app) singleSelectedID() string {
 	if len(a.Selected) != 1 {
 		return ""
 	}
@@ -241,7 +236,7 @@ func (a *App) SingleSelectedID() string {
 	return ""
 }
 
-func (a *App) SelectedIDList() []string {
+func (a *app) selectedIDList() []string {
 	if len(a.Selected) == 0 {
 		return nil
 	}
@@ -255,36 +250,36 @@ func (a *App) SelectedIDList() []string {
 	return out
 }
 
-func (a *App) BuildOverlay() render.Overlay {
+func (a *app) buildOverlay() render.Overlay {
 	ov := render.Overlay{
 		Selected:         a.Selected,
-		SingleSelectedID: a.SingleSelectedID(),
+		SingleSelectedID: a.singleSelectedID(),
 	}
-	if mq, ok := a.Gesture.(GestureMarquee); ok {
+	if mq, ok := a.Gesture.(gestureMarquee); ok {
 		r := board.RectAround(mq.StartWorld, mq.CurWorld)
 		ov.Marquee = &r
 	}
-	if mt, ok := a.Mode.(ModeTyping); ok {
+	if mt, ok := a.Mode.(modeTyping); ok {
 		ov.TypingTargetID = mt.TargetID
 		ov.TypingBuffer = mt.Buffer
 	}
-	if _, ok := a.Mode.(ModeHelp); ok {
+	if _, ok := a.Mode.(modeHelp); ok {
 		ov.ShowHelp = true
 	}
 	return ov
 }
 
-func (a *App) IsBusyForReload() bool {
-	if _, idle := a.Gesture.(GestureIdle); !idle {
+func (a *app) isBusyForReload() bool {
+	if _, idle := a.Gesture.(gestureIdle); !idle {
 		return true
 	}
-	if _, typing := a.Mode.(ModeTyping); typing {
+	if _, typing := a.Mode.(modeTyping); typing {
 		return true
 	}
 	return false
 }
 
-func (a *App) recordDiskStamp() {
+func (a *app) recordDiskStamp() {
 	info, err := os.Stat(a.FilePath)
 	if err != nil {
 		a.hasDiskStamp = false
@@ -295,7 +290,7 @@ func (a *App) recordDiskStamp() {
 	a.lastFileSize = info.Size()
 }
 
-func (a *App) saveToDisk() {
+func (a *app) saveToDisk() {
 	if a.FilePath == "" {
 		return
 	}
@@ -306,8 +301,8 @@ func (a *App) saveToDisk() {
 	a.recordDiskStamp()
 }
 
-func (a *App) CheckDiskSync() bool {
-	if a.FilePath == "" || a.IsBusyForReload() {
+func (a *app) checkDiskSync() bool {
+	if a.FilePath == "" || a.isBusyForReload() {
 		return false
 	}
 	info, err := os.Stat(a.FilePath)
@@ -350,14 +345,14 @@ func (a *App) CheckDiskSync() bool {
 	return true
 }
 
-func (a *App) pushUndo(snapshot board.Board) {
+func (a *app) pushUndo(snapshot board.Board) {
 	a.UndoStack = append(a.UndoStack, snapshot)
-	if len(a.UndoStack) > MaxUndoHistory {
-		a.UndoStack = append([]board.Board(nil), a.UndoStack[len(a.UndoStack)-MaxUndoHistory:]...)
+	if len(a.UndoStack) > maxUndoHistory {
+		a.UndoStack = append([]board.Board(nil), a.UndoStack[len(a.UndoStack)-maxUndoHistory:]...)
 	}
 }
 
-func (a *App) pruneSelection() {
+func (a *app) pruneSelection() {
 	for id := range a.Selected {
 		if a.Board.FindIndex(id) < 0 {
 			delete(a.Selected, id)
@@ -365,7 +360,7 @@ func (a *App) pruneSelection() {
 	}
 }
 
-func (a *App) Undo() bool {
+func (a *app) undo() bool {
 	if len(a.UndoStack) == 0 {
 		a.Status = "Nothing to undo."
 		return true
@@ -373,8 +368,8 @@ func (a *App) Undo() bool {
 	prev := a.UndoStack[len(a.UndoStack)-1]
 	a.UndoStack = a.UndoStack[:len(a.UndoStack)-1]
 	a.RedoStack = append(a.RedoStack, a.Board.Clone())
-	if len(a.RedoStack) > MaxUndoHistory {
-		a.RedoStack = a.RedoStack[len(a.RedoStack)-MaxUndoHistory:]
+	if len(a.RedoStack) > maxUndoHistory {
+		a.RedoStack = a.RedoStack[len(a.RedoStack)-maxUndoHistory:]
 	}
 	a.Board = prev
 	a.pruneSelection()
@@ -383,7 +378,7 @@ func (a *App) Undo() bool {
 	return true
 }
 
-func (a *App) Redo() bool {
+func (a *app) redo() bool {
 	if len(a.RedoStack) == 0 {
 		a.Status = "Nothing to redo."
 		return true
@@ -398,13 +393,13 @@ func (a *App) Redo() bool {
 	return true
 }
 
-func (a *App) FitView() {
+func (a *app) fitView() {
 	bounds, ok := a.Board.Bounds()
 	if !ok {
 		a.View = render.DefaultView()
 		return
 	}
-	cw, ch := a.CanvasPixelSize()
+	cw, ch := a.canvasPixelSize()
 	pad := 48.0
 	availW := max(64.0, float64(cw)-pad*2)
 	availH := max(64.0, float64(ch)-pad*2)
@@ -421,12 +416,12 @@ func (a *App) FitView() {
 	}
 }
 
-func (a *App) HandleEvent(ev uv.Event) (redraw bool, sideOutput string) {
+func (a *app) handleEvent(ev uv.Event) (redraw bool, sideOutput string) {
 	switch e := ev.(type) {
 	case uv.MultiEvent:
 		var sides strings.Builder
 		for _, sub := range e {
-			r, s := a.HandleEvent(sub)
+			r, s := a.handleEvent(sub)
 			if r {
 				redraw = true
 			}
@@ -502,15 +497,15 @@ func (a *App) HandleEvent(ev uv.Event) (redraw bool, sideOutput string) {
 	return false, ""
 }
 
-func (a *App) handlePaste(text string) (bool, string) {
+func (a *app) handlePaste(text string) (bool, string) {
 	clean := strings.ReplaceAll(text, "\r\n", "\n")
 	clean = strings.ReplaceAll(clean, "\r", "\n")
 	switch m := a.Mode.(type) {
-	case ModeTyping:
+	case modeTyping:
 		m.Buffer += clean
 		a.Mode = m
 		return true, ""
-	case ModeAsking:
+	case modeAsking:
 		flat := strings.ReplaceAll(clean, "\n", " ")
 		m.Buffer += flat
 		a.Mode = m
@@ -549,37 +544,37 @@ func keyText(k uv.Key) string {
 	return ""
 }
 
-func (a *App) handleKey(k uv.Key) (bool, string) {
+func (a *app) handleKey(k uv.Key) (bool, string) {
 	if k.MatchString("ctrl+c") {
 		a.Quit = true
 		return false, ""
 	}
 
 	switch m := a.Mode.(type) {
-	case ModeHelp:
+	case modeHelp:
 		if k.Code == uv.KeyEscape || isEnterKey(k) {
-			a.Mode = ModeNormal{}
+			a.Mode = modeNormal{}
 			return true, ""
 		}
 		if txt := keyText(k); txt == "?" || txt == "q" {
-			a.Mode = ModeNormal{}
+			a.Mode = modeNormal{}
 			return true, ""
 		}
 		return false, ""
 
-	case ModeTyping:
+	case modeTyping:
 		return a.handleTypingKey(m, k), ""
 
-	case ModeAsking:
+	case modeAsking:
 		return a.handleAskingKey(m, k)
 
-	case ModeNormal:
+	case modeNormal:
 		return a.handleNormalKey(k), ""
 	}
 	return false, ""
 }
 
-func (a *App) handleTypingKey(m ModeTyping, k uv.Key) bool {
+func (a *app) handleTypingKey(m modeTyping, k uv.Key) bool {
 	if k.MatchString("ctrl+u") {
 		m.Buffer = ""
 		a.Mode = m
@@ -589,8 +584,8 @@ func (a *App) handleTypingKey(m ModeTyping, k uv.Key) bool {
 	case k.Code == uv.KeyEscape:
 		a.Board = m.PreBoard
 		a.pruneSelection()
-		a.Mode = ModeNormal{}
-		_ = a.CheckDiskSync()
+		a.Mode = modeNormal{}
+		_ = a.checkDiskSync()
 		return true
 
 	case isEnterKey(k):
@@ -620,17 +615,17 @@ func (a *App) handleTypingKey(m ModeTyping, k uv.Key) bool {
 	return false
 }
 
-func (a *App) commitTyping(m ModeTyping) {
-	a.Mode = ModeNormal{}
+func (a *app) commitTyping(m modeTyping) {
+	a.Mode = modeNormal{}
 	trimmed := strings.TrimRight(m.Buffer, " \t\n")
 	if trimmed == m.OriginalText && !m.IsNew {
-		_ = a.CheckDiskSync()
+		_ = a.checkDiskSync()
 		return
 	}
 
 	if m.IsContainer {
 		if strings.TrimSpace(trimmed) == "" {
-			_ = a.CheckDiskSync()
+			_ = a.checkDiskSync()
 			return
 		}
 		a.pushUndo(m.PreBoard)
@@ -652,20 +647,20 @@ func (a *App) commitTyping(m ModeTyping) {
 			a.Board.Relink()
 			a.saveToDisk()
 		}
-		_ = a.CheckDiskSync()
+		_ = a.checkDiskSync()
 		return
 	}
 
 	idx := a.Board.FindIndex(m.TargetID)
 	if idx < 0 {
-		_ = a.CheckDiskSync()
+		_ = a.checkDiskSync()
 		return
 	}
 	if strings.TrimSpace(trimmed) == "" {
 		if m.IsNew {
 			a.Board = m.PreBoard
 			a.pruneSelection()
-			_ = a.CheckDiskSync()
+			_ = a.checkDiskSync()
 			return
 		}
 		a.pushUndo(m.PreBoard)
@@ -678,7 +673,7 @@ func (a *App) commitTyping(m ModeTyping) {
 			a.Selected[containerID] = true
 		}
 		a.saveToDisk()
-		_ = a.CheckDiskSync()
+		_ = a.checkDiskSync()
 		return
 	}
 
@@ -697,10 +692,10 @@ func (a *App) commitTyping(m ModeTyping) {
 	}
 	a.Board.Relink()
 	a.saveToDisk()
-	_ = a.CheckDiskSync()
+	_ = a.checkDiskSync()
 }
 
-func (a *App) handleAskingKey(m ModeAsking, k uv.Key) (bool, string) {
+func (a *app) handleAskingKey(m modeAsking, k uv.Key) (bool, string) {
 	if k.MatchString("ctrl+u") {
 		m.Buffer = ""
 		a.Mode = m
@@ -708,18 +703,18 @@ func (a *App) handleAskingKey(m ModeAsking, k uv.Key) (bool, string) {
 	}
 	switch {
 	case k.Code == uv.KeyEscape:
-		a.Mode = ModeNormal{}
+		a.Mode = modeNormal{}
 		a.Status = ""
 		return true, ""
 
 	case isEnterKey(k):
 		q := strings.TrimSpace(m.Buffer)
-		a.Mode = ModeNormal{}
+		a.Mode = modeNormal{}
 		if q == "" {
 			a.Status = ""
 			return true, ""
 		}
-		prompt := agent.BuildPrompt(a.FilePath, a.Board, a.SelectedIDList(), q)
+		prompt := agent.BuildPrompt(a.FilePath, a.Board, a.selectedIDList(), q)
 		deliver := a.DeliverFn
 		if deliver == nil {
 			deliver = agent.Deliver
@@ -727,7 +722,7 @@ func (a *App) handleAskingKey(m ModeAsking, k uv.Key) (bool, string) {
 		res := deliver(prompt, a.AgentBlock)
 		a.Status = res.Status
 		if res.CopyClipboard {
-			return true, OSC52Copy(prompt)
+			return true, osc52Copy(prompt)
 		}
 		return true, ""
 
@@ -749,12 +744,12 @@ func (a *App) handleAskingKey(m ModeAsking, k uv.Key) (bool, string) {
 	return false, ""
 }
 
-func (a *App) handleNormalKey(k uv.Key) bool {
+func (a *app) handleNormalKey(k uv.Key) bool {
 	if k.MatchString("ctrl+z") {
-		return a.Undo()
+		return a.undo()
 	}
 	if k.MatchString("ctrl+y") {
-		return a.Redo()
+		return a.redo()
 	}
 	if isBackspaceOrDeleteKey(k) {
 		return a.deleteSelection()
@@ -765,9 +760,9 @@ func (a *App) handleNormalKey(k uv.Key) bool {
 
 	switch k.Code {
 	case uv.KeyEscape:
-		if len(a.Selected) > 0 || a.Tool != ToolSelect || a.Status != "" {
+		if len(a.Selected) > 0 || a.Tool != toolSelect || a.Status != "" {
 			a.Selected = map[string]bool{}
-			a.Tool = ToolSelect
+			a.Tool = toolSelect
 			a.Status = ""
 			return true
 		}
@@ -796,50 +791,50 @@ func (a *App) handleNormalKey(k uv.Key) bool {
 		a.Quit = true
 		return false
 	case "?":
-		a.Mode = ModeHelp{}
+		a.Mode = modeHelp{}
 		return true
 	case "@":
-		a.Mode = ModeAsking{}
+		a.Mode = modeAsking{}
 		a.Status = ""
 		return true
 	case "v":
-		a.Tool = ToolSelect
+		a.Tool = toolSelect
 		a.Status = ""
 		return true
 	case "h":
-		a.Tool = ToolHand
+		a.Tool = toolHand
 		a.Status = ""
 		return true
 	case "r":
-		a.Tool = ToolRect
+		a.Tool = toolRect
 		a.Status = ""
 		return true
 	case "o":
-		a.Tool = ToolEllipse
+		a.Tool = toolEllipse
 		a.Status = ""
 		return true
 	case "d":
-		a.Tool = ToolDiamond
+		a.Tool = toolDiamond
 		a.Status = ""
 		return true
 	case "a":
-		a.Tool = ToolArrow
+		a.Tool = toolArrow
 		a.Status = ""
 		return true
 	case "l":
-		a.Tool = ToolLine
+		a.Tool = toolLine
 		a.Status = ""
 		return true
 	case "p":
-		a.Tool = ToolPen
+		a.Tool = toolPen
 		a.Status = ""
 		return true
 	case "t":
-		a.Tool = ToolText
+		a.Tool = toolText
 		a.Status = ""
 		return true
 	case "e":
-		a.Tool = ToolEraser
+		a.Tool = toolEraser
 		a.Status = ""
 		return true
 	case "1", "2", "3", "4", "5", "6":
@@ -847,18 +842,18 @@ func (a *App) handleNormalKey(k uv.Key) bool {
 	case "b":
 		return a.cycleFill()
 	case "u":
-		return a.Undo()
+		return a.undo()
 	case "U":
-		return a.Redo()
+		return a.redo()
 	case "f":
-		a.FitView()
+		a.fitView()
 		a.Status = ""
 		return true
 	}
 	return false
 }
 
-func (a *App) applyColorIndex(idx int) bool {
+func (a *app) applyColorIndex(idx int) bool {
 	if idx < 0 || idx >= len(render.PaletteColors) {
 		return false
 	}
@@ -907,7 +902,7 @@ func nextFillMode(cur string) string {
 	}
 }
 
-func (a *App) cycleFill() bool {
+func (a *app) cycleFill() bool {
 	a.Status = ""
 	if len(a.Selected) == 0 {
 		a.ActiveFill = nextFillMode(a.ActiveFill)
@@ -960,7 +955,7 @@ func (a *App) cycleFill() bool {
 	return true
 }
 
-func (a *App) deleteSelection() bool {
+func (a *app) deleteSelection() bool {
 	if len(a.Selected) == 0 {
 		return false
 	}
@@ -998,8 +993,8 @@ func (a *App) deleteSelection() bool {
 	return true
 }
 
-func (a *App) startEditingSelected() bool {
-	id := a.SingleSelectedID()
+func (a *app) startEditingSelected() bool {
+	id := a.singleSelectedID()
 	if id == "" {
 		return false
 	}
@@ -1010,11 +1005,11 @@ func (a *App) startEditingSelected() bool {
 	return a.beginTypingOnElement(idx)
 }
 
-func (a *App) beginTypingOnElement(idx int) bool {
+func (a *app) beginTypingOnElement(idx int) bool {
 	el := a.Board.Elements[idx]
 	pre := a.Board.Clone()
 	if el.Type == "text" {
-		a.Mode = ModeTyping{
+		a.Mode = modeTyping{
 			TargetID:     el.ID,
 			IsContainer:  false,
 			OriginalText: el.Text,
@@ -1028,7 +1023,7 @@ func (a *App) beginTypingOnElement(idx int) bool {
 	if el.IsAttachableShape() {
 		if lIdx := a.Board.LabelIndex(el.ID); lIdx >= 0 {
 			lbl := a.Board.Elements[lIdx]
-			a.Mode = ModeTyping{
+			a.Mode = modeTyping{
 				TargetID:     lbl.ID,
 				IsContainer:  false,
 				OriginalText: lbl.Text,
@@ -1037,7 +1032,7 @@ func (a *App) beginTypingOnElement(idx int) bool {
 				Buffer:       lbl.Text,
 			}
 		} else {
-			a.Mode = ModeTyping{
+			a.Mode = modeTyping{
 				TargetID:     el.ID,
 				IsContainer:  true,
 				OriginalText: "",
@@ -1052,15 +1047,15 @@ func (a *App) beginTypingOnElement(idx int) bool {
 	return false
 }
 
-func (a *App) beginStandaloneTextAt(world board.Point) bool {
+func (a *app) beginStandaloneTextAt(world board.Point) bool {
 	pre := a.Board.Clone()
 	txt := board.NewElement("text", world.X, world.Y-board.DefaultFontSize*0.5, a.ActiveColor)
 	txt.FontSize = board.DefaultFontSize
 	txt.Width, txt.Height = board.MeasureText("", board.DefaultFontSize)
 	a.Board.Elements = append(a.Board.Elements, txt)
 	a.Selected = map[string]bool{txt.ID: true}
-	a.Tool = ToolSelect
-	a.Mode = ModeTyping{
+	a.Tool = toolSelect
+	a.Mode = modeTyping{
 		TargetID:     txt.ID,
 		IsContainer:  false,
 		OriginalText: "",
@@ -1072,25 +1067,25 @@ func (a *App) beginStandaloneTextAt(world board.Point) bool {
 	return true
 }
 
-func (a *App) handleMouseClick(m uv.Mouse) bool {
-	if _, inHelp := a.Mode.(ModeHelp); inHelp {
-		a.Mode = ModeNormal{}
+func (a *app) handleMouseClick(m uv.Mouse) bool {
+	if _, inHelp := a.Mode.(modeHelp); inHelp {
+		a.Mode = modeNormal{}
 		return true
 	}
-	if mt, inTyping := a.Mode.(ModeTyping); inTyping {
+	if mt, inTyping := a.Mode.(modeTyping); inTyping {
 		a.commitTyping(mt)
 	}
-	if _, inAsking := a.Mode.(ModeAsking); inAsking {
+	if _, inAsking := a.Mode.(modeAsking); inAsking {
 		return false
 	}
 	return a.handleMousePress(m)
 }
 
-func (a *App) handleMouseWheel(m uv.Mouse) bool {
-	if _, ok := a.Mode.(ModeNormal); !ok {
+func (a *app) handleMouseWheel(m uv.Mouse) bool {
+	if _, ok := a.Mode.(modeNormal); !ok {
 		return false
 	}
-	px, py := a.CellToCanvasPx(m.X, m.Y)
+	px, py := a.cellToCanvasPx(m.X, m.Y)
 	if m.Mod&(uv.ModCtrl|uv.ModAlt) != 0 {
 		if m.Button != uv.MouseWheelUp && m.Button != uv.MouseWheelDown {
 			return false
@@ -1132,15 +1127,15 @@ func (a *App) handleMouseWheel(m uv.Mouse) bool {
 	return true
 }
 
-func (a *App) handleMousePress(m uv.Mouse) bool {
+func (a *app) handleMousePress(m uv.Mouse) bool {
 	if m.X < 0 || m.Y < 0 || (a.Rows > 1 && m.Y >= a.Rows-1) {
 		return false
 	}
-	px, py := a.CellToCanvasPx(m.X, m.Y)
+	px, py := a.cellToCanvasPx(m.X, m.Y)
 	world := a.View.ToWorld(px, py)
 
-	if m.Button == uv.MouseMiddle || (m.Button == uv.MouseLeft && a.Tool == ToolHand) {
-		a.Gesture = GesturePanning{
+	if m.Button == uv.MouseMiddle || (m.Button == uv.MouseLeft && a.Tool == toolHand) {
+		a.Gesture = gesturePanning{
 			StartPxX: px,
 			StartPxY: py,
 			OrigView: a.View,
@@ -1157,7 +1152,7 @@ func (a *App) handleMousePress(m uv.Mouse) bool {
 	shift := m.Mod.Contains(uv.ModShift)
 
 	switch a.Tool {
-	case ToolSelect:
+	case toolSelect:
 		now := time.Now()
 		if a.NowFn != nil {
 			now = a.NowFn()
@@ -1182,14 +1177,14 @@ func (a *App) handleMousePress(m uv.Mouse) bool {
 			}
 		}
 
-		if singleID := a.SingleSelectedID(); singleID != "" {
+		if singleID := a.singleSelectedID(); singleID != "" {
 			if sIdx := a.Board.FindIndex(singleID); sIdx >= 0 {
 				el := a.Board.Elements[sIdx]
 				b := el.Bounds()
 				handleSlack := 9.0 / max(a.View.Zoom, 0.2)
 				for _, h := range render.ResizeHandles(b) {
 					if world.Distance(h.Point) <= handleSlack {
-						a.Gesture = GestureResizing{
+						a.Gesture = gestureResizing{
 							ElementID:   singleID,
 							Handle:      h.Handle,
 							OrigBounds:  b,
@@ -1215,7 +1210,7 @@ func (a *App) handleMousePress(m uv.Mouse) bool {
 				a.Selected = map[string]bool{hitID: true}
 			}
 			if a.Selected[hitID] {
-				a.Gesture = GestureMoving{
+				a.Gesture = gestureMoving{
 					StartWorld: world,
 					LastWorld:  world,
 					PreBoard:   a.Board.Clone(),
@@ -1232,7 +1227,7 @@ func (a *App) handleMousePress(m uv.Mouse) bool {
 		} else {
 			a.Selected = map[string]bool{}
 		}
-		a.Gesture = GestureMarquee{
+		a.Gesture = gestureMarquee{
 			StartWorld:    world,
 			CurWorld:      world,
 			Additive:      shift,
@@ -1240,25 +1235,25 @@ func (a *App) handleMousePress(m uv.Mouse) bool {
 		}
 		return true
 
-	case ToolText:
+	case toolText:
 		hitIdx := a.topSelectableHit(world, slack)
 		if hitIdx >= 0 {
 			el := a.Board.Elements[hitIdx]
 			if el.Type == "text" || el.IsAttachableShape() {
 				a.Selected = map[string]bool{el.ID: true}
-				a.Tool = ToolSelect
+				a.Tool = toolSelect
 				return a.beginTypingOnElement(hitIdx)
 			}
 		}
 		return a.beginStandaloneTextAt(world)
 
-	case ToolEraser:
-		g := GestureErasing{PreBoard: a.Board.Clone()}
+	case toolEraser:
+		g := gestureErasing{PreBoard: a.Board.Clone()}
 		changed := a.eraseAt(world, slack, &g)
 		a.Gesture = g
 		return changed
 
-	case ToolRect, ToolEllipse, ToolDiamond, ToolArrow, ToolLine, ToolPen:
+	case toolRect, toolEllipse, toolDiamond, toolArrow, toolLine, toolPen:
 		pre := a.Board.Clone()
 		elemType := toolElementType(a.Tool)
 		el := board.NewElement(elemType, world.X, world.Y, a.ActiveColor)
@@ -1269,7 +1264,7 @@ func (a *App) handleMousePress(m uv.Mouse) bool {
 
 		a.Board.Elements = append(a.Board.Elements, el)
 		a.Selected = map[string]bool{}
-		a.Gesture = GestureDrawing{
+		a.Gesture = gestureDrawing{
 			ElementID:  el.ID,
 			StartWorld: world,
 			PreBoard:   pre,
@@ -1279,21 +1274,21 @@ func (a *App) handleMousePress(m uv.Mouse) bool {
 	return false
 }
 
-func (a *App) handleMouseDrag(m uv.Mouse) bool {
-	if _, ok := a.Mode.(ModeNormal); !ok {
+func (a *app) handleMouseDrag(m uv.Mouse) bool {
+	if _, ok := a.Mode.(modeNormal); !ok {
 		return false
 	}
-	px, py := a.CellToCanvasPx(m.X, m.Y)
+	px, py := a.cellToCanvasPx(m.X, m.Y)
 	world := a.View.ToWorld(px, py)
 
 	switch g := a.Gesture.(type) {
-	case GesturePanning:
+	case gesturePanning:
 		z := max(g.OrigView.Zoom, 0.1)
 		a.View.X = g.OrigView.X - (px-g.StartPxX)/z
 		a.View.Y = g.OrigView.Y - (py-g.StartPxY)/z
 		return true
 
-	case GestureDrawing:
+	case gestureDrawing:
 		idx := a.Board.FindIndex(g.ElementID)
 		if idx < 0 {
 			return false
@@ -1324,7 +1319,7 @@ func (a *App) handleMouseDrag(m uv.Mouse) bool {
 		}
 		return true
 
-	case GestureMoving:
+	case gestureMoving:
 		delta := world.Sub(g.LastWorld)
 		if math.Abs(delta.X) < 1e-6 && math.Abs(delta.Y) < 1e-6 {
 			return false
@@ -1370,7 +1365,7 @@ func (a *App) handleMouseDrag(m uv.Mouse) bool {
 		a.Gesture = g
 		return true
 
-	case GestureResizing:
+	case gestureResizing:
 		idx := a.Board.FindIndex(g.ElementID)
 		if idx < 0 {
 			return false
@@ -1387,7 +1382,7 @@ func (a *App) handleMouseDrag(m uv.Mouse) bool {
 		a.Gesture = g
 		return true
 
-	case GestureMarquee:
+	case gestureMarquee:
 		g.CurWorld = world
 		a.Gesture = g
 		box := board.RectAround(g.StartWorld, world)
@@ -1407,7 +1402,7 @@ func (a *App) handleMouseDrag(m uv.Mouse) bool {
 		a.Selected = sel
 		return true
 
-	case GestureErasing:
+	case gestureErasing:
 		slack := 8.0 / max(a.View.Zoom, 0.2)
 		changed := a.eraseAt(world, slack, &g)
 		a.Gesture = g
@@ -1416,17 +1411,17 @@ func (a *App) handleMouseDrag(m uv.Mouse) bool {
 	return false
 }
 
-func (a *App) handleMouseRelease(_ uv.Mouse) bool {
-	if _, ok := a.Mode.(ModeNormal); !ok {
+func (a *app) handleMouseRelease(_ uv.Mouse) bool {
+	if _, ok := a.Mode.(modeNormal); !ok {
 		return false
 	}
 	defer func() {
-		a.Gesture = GestureIdle{}
-		_ = a.CheckDiskSync()
+		a.Gesture = gestureIdle{}
+		_ = a.checkDiskSync()
 	}()
 
 	switch g := a.Gesture.(type) {
-	case GestureDrawing:
+	case gestureDrawing:
 		idx := a.Board.FindIndex(g.ElementID)
 		if idx < 0 {
 			return true
@@ -1457,12 +1452,12 @@ func (a *App) handleMouseRelease(_ uv.Mouse) bool {
 			a.Selected = map[string]bool{}
 		} else {
 			a.Selected = map[string]bool{el.ID: true}
-			a.Tool = ToolSelect
+			a.Tool = toolSelect
 		}
 		a.saveToDisk()
 		return true
 
-	case GestureMoving:
+	case gestureMoving:
 		if g.Moved {
 			a.pushUndo(g.PreBoard)
 			a.RedoStack = nil
@@ -1476,7 +1471,7 @@ func (a *App) handleMouseRelease(_ uv.Mouse) bool {
 		}
 		return true
 
-	case GestureResizing:
+	case gestureResizing:
 		if g.Changed {
 			a.pushUndo(g.PreBoard)
 			a.RedoStack = nil
@@ -1485,13 +1480,13 @@ func (a *App) handleMouseRelease(_ uv.Mouse) bool {
 		}
 		return true
 
-	case GestureMarquee:
+	case gestureMarquee:
 		return true
 
-	case GesturePanning:
+	case gesturePanning:
 		return true
 
-	case GestureErasing:
+	case gestureErasing:
 		if g.DeletedAny {
 			a.pushUndo(g.PreBoard)
 			a.RedoStack = nil
@@ -1503,7 +1498,7 @@ func (a *App) handleMouseRelease(_ uv.Mouse) bool {
 	return false
 }
 
-func (a *App) topSelectableHit(world board.Point, slack float64) int {
+func (a *app) topSelectableHit(world board.Point, slack float64) int {
 	idx := a.Board.Hit(world, slack)
 	if idx < 0 {
 		return -1
@@ -1517,7 +1512,7 @@ func (a *App) topSelectableHit(world board.Point, slack float64) int {
 	return idx
 }
 
-func (a *App) eraseAt(world board.Point, slack float64, g *GestureErasing) bool {
+func (a *app) eraseAt(world board.Point, slack float64, g *gestureErasing) bool {
 	idx := a.topSelectableHit(world, slack)
 	if idx < 0 {
 		return false
@@ -1573,40 +1568,40 @@ func resizedRect(orig board.Rect, h render.Handle, cur board.Point) board.Rect {
 	return out
 }
 
-func toolElementType(t Tool) string {
+func toolElementType(t tool) string {
 	switch t {
-	case ToolRect:
+	case toolRect:
 		return "rectangle"
-	case ToolEllipse:
+	case toolEllipse:
 		return "ellipse"
-	case ToolDiamond:
+	case toolDiamond:
 		return "diamond"
-	case ToolArrow:
+	case toolArrow:
 		return "arrow"
-	case ToolLine:
+	case toolLine:
 		return "line"
-	case ToolPen:
+	case toolPen:
 		return "freedraw"
-	case ToolText:
+	case toolText:
 		return "text"
 	default:
 		return "rectangle"
 	}
 }
 
-func (a *App) StatusLinePlain() string {
+func (a *app) statusLinePlain() string {
 	switch m := a.Mode.(type) {
-	case ModeAsking:
+	case modeAsking:
 		return fmt.Sprintf(" @ Ask agent: %s_  (Enter send, Esc cancel)", m.Buffer)
-	case ModeTyping:
+	case modeTyping:
 		preview := strings.ReplaceAll(m.Buffer, "\n", " / ")
 		return fmt.Sprintf(" Text: %s_  (Enter save, Shift+Enter newline, Esc cancel)", preview)
-	case ModeHelp:
+	case modeHelp:
 		return " Help open  (Esc or ? closes help)"
 	}
 
 	if a.Status != "" {
-		return fmt.Sprintf(" [%s] %s", a.Tool.Name(), a.Status)
+		return fmt.Sprintf(" [%s] %s", a.Tool.name(), a.Status)
 	}
 
 	fillLabel := "none"
@@ -1614,31 +1609,31 @@ func (a *App) StatusLinePlain() string {
 		fillLabel = a.ActiveFill
 	}
 	zoomPct := int(math.Round(a.View.Zoom * 100))
-	selCount := len(a.SelectedIDList())
+	selCount := len(a.selectedIDList())
 	if selCount > 0 {
 		return fmt.Sprintf(" [%s] %d selected | Enter label | Del delete | 1-6 %s | b fill:%s | @ ask | ? help",
-			a.Tool.Name(), selCount, a.ActiveColor, fillLabel)
+			a.Tool.name(), selCount, a.ActiveColor, fillLabel)
 	}
 	return fmt.Sprintf(" [%s] color:%s fill:%s zoom:%d%% | v/h/r/o/d/a/l/p/t/e | @ ask | ? help | %s",
-		a.Tool.Name(), a.ActiveColor, fillLabel, zoomPct, filepath.Base(a.FilePath))
+		a.Tool.name(), a.ActiveColor, fillLabel, zoomPct, filepath.Base(a.FilePath))
 }
 
-func (a *App) StatusStyle() uv.Style {
+func (a *app) statusStyle() uv.Style {
 	return uv.Style{Fg: a.Theme.StatusFg, Bg: a.Theme.StatusBg}
 }
 
-func (a *App) DrawStatus(scr uv.Screen) {
+func (a *app) drawStatus(scr uv.Screen) {
 	bounds := scr.Bounds()
 	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
 		return
 	}
-	style := a.StatusStyle()
+	style := a.statusStyle()
 	statusY := bounds.Max.Y - 1
 	bgCell := uv.Cell{Content: " ", Width: 1, Style: style}
 	screen.FillArea(scr, &bgCell, uv.Rect(bounds.Min.X, statusY, bounds.Dx(), 1))
 	ctx := screen.NewContext(scr)
 	ctx.SetStyle(style)
-	ctx.DrawString(sanitizeStatusLine(a.StatusLinePlain()), bounds.Min.X, statusY)
+	ctx.DrawString(sanitizeStatusLine(a.statusLinePlain()), bounds.Min.X, statusY)
 }
 
 func sanitizeStatusLine(s string) string {

@@ -65,7 +65,7 @@ func TestLoadingAndSavingKeepsUnknownFields(t *testing.T) {
 	}
 
 	board.Elements[0].X += 15
-	board.Elements = append(board.Elements, NewElement("diamond", 50, 60, DefaultInk))
+	board.Elements = append(board.Elements, NewElement("diamond", 50, 60, defaultInk))
 
 	tmpDir := t.TempDir()
 	path := filepath.Join(tmpDir, "board.excalidraw")
@@ -167,31 +167,31 @@ func TestFileWithElementsOnlyParsesAndEmptyOrBrokenFileIsRefused(t *testing.T) {
 func TestHitTestingForShapesAndLines(t *testing.T) {
 	board := New()
 
-	rect := NewElement("rectangle", 10, 10, DefaultInk)
+	rect := NewElement("rectangle", 10, 10, defaultInk)
 	rect.ID = "rect"
 	rect.Width = 100
 	rect.Height = 60
 
-	diamond := NewElement("diamond", 200, 10, DefaultInk)
+	diamond := NewElement("diamond", 200, 10, defaultInk)
 	diamond.ID = "diamond"
 	diamond.Width = 100
 	diamond.Height = 100
 
-	ellipse := NewElement("ellipse", 350, 10, DefaultInk)
+	ellipse := NewElement("ellipse", 350, 10, defaultInk)
 	ellipse.ID = "ellipse"
 	ellipse.Width = 100
 	ellipse.Height = 100
 
-	line := NewElement("line", 10, 150, DefaultInk)
+	line := NewElement("line", 10, 150, defaultInk)
 	line.ID = "line"
 	line.Points = []Point{{X: 0, Y: 0}, {X: 100, Y: 100}}
 
-	label := NewElement("text", 40, 30, DefaultInk)
+	label := NewElement("text", 40, 30, defaultInk)
 	label.ID = "label"
 	label.Text = "Inside"
 	label.ContainerID = "rect"
 
-	deleted := NewElement("rectangle", 10, 10, DefaultInk)
+	deleted := NewElement("rectangle", 10, 10, defaultInk)
 	deleted.ID = "deleted"
 	deleted.Width = 100
 	deleted.Height = 60
@@ -202,28 +202,28 @@ func TestHitTestingForShapesAndLines(t *testing.T) {
 	if idx := board.Hit(Point{X: 50, Y: 35}, 4); idx != 0 {
 		t.Fatalf("hitting rect center (with bound label) returned %d, want 0", idx)
 	}
-	if rect.Hit(Point{X: 130, Y: 35}, 4) {
+	if rect.hit(Point{X: 130, Y: 35}, 4) {
 		t.Fatalf("point far outside rect should not hit")
 	}
 
-	if !diamond.Hit(Point{X: 250, Y: 60}, 2) {
+	if !diamond.hit(Point{X: 250, Y: 60}, 2) {
 		t.Fatalf("diamond center should hit")
 	}
-	if diamond.Hit(Point{X: 205, Y: 15}, 2) {
+	if diamond.hit(Point{X: 205, Y: 15}, 2) {
 		t.Fatalf("diamond bounding-box corner outside polygon should not hit")
 	}
 
-	if !ellipse.Hit(Point{X: 400, Y: 60}, 2) {
+	if !ellipse.hit(Point{X: 400, Y: 60}, 2) {
 		t.Fatalf("ellipse center should hit")
 	}
-	if ellipse.Hit(Point{X: 352, Y: 12}, 2) {
+	if ellipse.hit(Point{X: 352, Y: 12}, 2) {
 		t.Fatalf("ellipse bounding-box corner outside curve should not hit")
 	}
 
-	if !line.Hit(Point{X: 60, Y: 202}, 5) {
+	if !line.hit(Point{X: 60, Y: 202}, 5) {
 		t.Fatalf("point near diagonal line segment should hit")
 	}
-	if line.Hit(Point{X: 100, Y: 160}, 5) {
+	if line.hit(Point{X: 100, Y: 160}, 5) {
 		t.Fatalf("point inside line bounding box but far from segment should not hit")
 	}
 }
@@ -231,17 +231,17 @@ func TestHitTestingForShapesAndLines(t *testing.T) {
 func TestBoundArrowsFollowMovedAndResizedShapes(t *testing.T) {
 	board := New()
 
-	boxA := NewElement("rectangle", 0, 0, DefaultInk)
+	boxA := NewElement("rectangle", 0, 0, defaultInk)
 	boxA.ID = "boxA"
 	boxA.Width = 100
 	boxA.Height = 60
 
-	boxB := NewElement("rectangle", 300, 0, DefaultInk)
+	boxB := NewElement("rectangle", 300, 0, defaultInk)
 	boxB.ID = "boxB"
 	boxB.Width = 100
 	boxB.Height = 60
 
-	arrow := NewElement("arrow", 98, 30, DefaultInk)
+	arrow := NewElement("arrow", 98, 30, defaultInk)
 	arrow.ID = "arr"
 	arrow.Points = []Point{{X: 0, Y: 0}, {X: 204, Y: 0}}
 
@@ -255,11 +255,11 @@ func TestBoundArrowsFollowMovedAndResizedShapes(t *testing.T) {
 	if arr.EndBinding == nil || arr.EndBinding.ElementID != "boxB" {
 		t.Fatalf("expected end bound to boxB, got %+v", arr.EndBinding)
 	}
-	if len(board.Elements[0].BoundElements) != 1 || board.Elements[0].BoundElements[0].ID != "arr" {
-		t.Fatalf("boxA boundElements missing arrow: %+v", board.Elements[0].BoundElements)
+	if len(board.Elements[0].boundElements) != 1 || board.Elements[0].boundElements[0].ID != "arr" {
+		t.Fatalf("boxA boundElements missing arrow: %+v", board.Elements[0].boundElements)
 	}
-	if len(board.Elements[1].BoundElements) != 1 || board.Elements[1].BoundElements[0].ID != "arr" {
-		t.Fatalf("boxB boundElements missing arrow: %+v", board.Elements[1].BoundElements)
+	if len(board.Elements[1].boundElements) != 1 || board.Elements[1].boundElements[0].ID != "arr" {
+		t.Fatalf("boxB boundElements missing arrow: %+v", board.Elements[1].boundElements)
 	}
 
 	board.Elements[1].X += 100

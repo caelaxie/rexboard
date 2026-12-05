@@ -16,7 +16,7 @@ import (
 	"github.com/caelaxie/rexboard/internal/board"
 )
 
-const BoardPaneLabel = "Board"
+const boardPaneLabel = "Board"
 
 const excalidrawFormatGuide = "Excalidraw JSON format guide for editing the board file:\n" +
 	"- Keep the file valid UTF-8 JSON with top-level `\"type\": \"excalidraw\"`, `\"version\": 2`, and `\"elements\": [...]`. Preserve the human's existing elements unless asked to change them.\n" +
@@ -86,7 +86,7 @@ var nonAgentProcesses = map[string]bool{
 	"rexboard": true,
 }
 
-func IsAgentProcessName(name string) bool {
+func isAgentProcessName(name string) bool {
 	base := strings.TrimPrefix(filepath.Base(strings.TrimSpace(name)), "-")
 	base = strings.ToLower(base)
 	if base == "" {
@@ -144,7 +144,7 @@ func BuildPrompt(absPath string, b board.Board, selectedIDs []string, question s
 	return sb.String()
 }
 
-type RexPlacedBlock struct {
+type rexPlacedBlock struct {
 	BlockID string `json:"block_id"`
 	Label   string `json:"label"`
 	Title   string `json:"title"`
@@ -153,22 +153,19 @@ type RexPlacedBlock struct {
 
 type rexSessionScan struct {
 	SessionID string           `json:"session_id"`
-	Blocks    []RexPlacedBlock `json:"blocks"`
+	Blocks    []rexPlacedBlock `json:"blocks"`
 }
 
 type DeliveryResult struct {
-	Delivered     bool
-	TargetBlockID string
-	AgentName     string
 	CopyClipboard bool
 	Status        string
 }
 
-func SelectAgentBlock(blocks []RexPlacedBlock, selfBlockID string, forceBlock string) (RexPlacedBlock, string, bool) {
+func selectAgentBlock(blocks []rexPlacedBlock, selfBlockID string, forceBlock string) (rexPlacedBlock, string, bool) {
 	force := strings.TrimSpace(forceBlock)
 	if force != "" {
-		var exact *RexPlacedBlock
-		var suffixMatches []RexPlacedBlock
+		var exact *rexPlacedBlock
+		var suffixMatches []rexPlacedBlock
 		for i := range blocks {
 			b := blocks[i]
 			if b.BlockID == force {
@@ -186,25 +183,25 @@ func SelectAgentBlock(blocks []RexPlacedBlock, selfBlockID string, forceBlock st
 			return suffixMatches[0], "", true
 		}
 		if len(suffixMatches) > 1 {
-			return RexPlacedBlock{}, fmt.Sprintf("Ambiguous --agent %q (%d matches); copied prompt to clipboard.", force, len(suffixMatches)), false
+			return rexPlacedBlock{}, fmt.Sprintf("Ambiguous --agent %q (%d matches); copied prompt to clipboard.", force, len(suffixMatches)), false
 		}
-		return RexPlacedBlock{}, fmt.Sprintf("Agent pane %q not found; copied prompt to clipboard.", force), false
+		return rexPlacedBlock{}, fmt.Sprintf("Agent pane %q not found; copied prompt to clipboard.", force), false
 	}
 
-	var agents []RexPlacedBlock
+	var agents []rexPlacedBlock
 	for _, b := range blocks {
 		if b.BlockID == selfBlockID {
 			continue
 		}
-		if IsAgentProcessName(b.FgName) {
+		if isAgentProcessName(b.FgName) {
 			agents = append(agents, b)
 		}
 	}
 	if len(agents) == 0 {
-		return RexPlacedBlock{}, "0 agent panes found; copied prompt to clipboard.", false
+		return rexPlacedBlock{}, "0 agent panes found; copied prompt to clipboard.", false
 	}
 	if len(agents) > 1 {
-		return RexPlacedBlock{}, fmt.Sprintf("%d agent panes found; pass --agent BLOCK. Copied prompt to clipboard.", len(agents)), false
+		return rexPlacedBlock{}, fmt.Sprintf("%d agent panes found; pass --agent BLOCK. Copied prompt to clipboard.", len(agents)), false
 	}
 	return agents[0], "", true
 }
@@ -264,7 +261,6 @@ func Deliver(prompt string, forceBlock string) DeliveryResult {
 	rexBlock := strings.TrimSpace(os.Getenv("REX_BLOCK"))
 	if rexBlock == "" && strings.TrimSpace(forceBlock) == "" {
 		return DeliveryResult{
-			Delivered:     false,
 			CopyClipboard: true,
 			Status:        "Not running inside Rex; copied prompt to clipboard.",
 		}
@@ -277,16 +273,14 @@ func Deliver(prompt string, forceBlock string) DeliveryResult {
 	scan, err := scanRexSession(sessionScope)
 	if err != nil {
 		return DeliveryResult{
-			Delivered:     false,
 			CopyClipboard: true,
 			Status:        "Could not inspect Rex session; copied prompt to clipboard.",
 		}
 	}
 
-	target, status, ok := SelectAgentBlock(scan.Blocks, rexBlock, forceBlock)
+	target, status, ok := selectAgentBlock(scan.Blocks, rexBlock, forceBlock)
 	if !ok {
 		return DeliveryResult{
-			Delivered:     false,
 			CopyClipboard: true,
 			Status:        status,
 		}
@@ -301,7 +295,6 @@ func Deliver(prompt string, forceBlock string) DeliveryResult {
 	pasteCmd.Stdin = bytes.NewReader(payload)
 	if err := pasteCmd.Run(); err != nil {
 		return DeliveryResult{
-			Delivered:     false,
 			CopyClipboard: true,
 			Status:        "Paste to agent failed; copied prompt to clipboard.",
 		}
@@ -313,7 +306,6 @@ func Deliver(prompt string, forceBlock string) DeliveryResult {
 	enterCmd := exec.Command("rex", "send-key", "-s", scan.SessionID, "-b", target.BlockID, "enter")
 	if err := enterCmd.Run(); err != nil {
 		return DeliveryResult{
-			Delivered:     false,
 			CopyClipboard: true,
 			Status:        "Paste sent, but Enter key failed; copied prompt to clipboard.",
 		}
@@ -324,11 +316,7 @@ func Deliver(prompt string, forceBlock string) DeliveryResult {
 		name = target.BlockID
 	}
 	return DeliveryResult{
-		Delivered:     true,
-		TargetBlockID: target.BlockID,
-		AgentName:     name,
-		CopyClipboard: false,
-		Status:        fmt.Sprintf("Sent question to %s (%s).", name, shortBlockID(target.BlockID)),
+		Status: fmt.Sprintf("Sent question to %s (%s).", name, shortBlockID(target.BlockID)),
 	}
 }
 
@@ -336,10 +324,10 @@ func BoardTitle(absPath string) string {
 	return "rexboard: " + absPath
 }
 
-func IsBoardAlreadyOpen(blocks []RexPlacedBlock, absPath string) bool {
+func isBoardAlreadyOpen(blocks []rexPlacedBlock, absPath string) bool {
 	expectedTitle := BoardTitle(absPath)
 	for _, b := range blocks {
-		if b.Label != BoardPaneLabel {
+		if b.Label != boardPaneLabel {
 			continue
 		}
 		if b.Title == expectedTitle {
@@ -361,7 +349,7 @@ func OpenBoardInRex(absPath string, selfExe string) error {
 	if err != nil {
 		return fmt.Errorf("inspect rex session: %w", err)
 	}
-	if IsBoardAlreadyOpen(scan.Blocks, absPath) {
+	if isBoardAlreadyOpen(scan.Blocks, absPath) {
 		return nil
 	}
 
@@ -371,7 +359,7 @@ func OpenBoardInRex(absPath string, selfExe string) error {
 		"-b", rexBlock,
 		"--split=right",
 		"--focus=false",
-		"--label", BoardPaneLabel,
+		"--label", boardPaneLabel,
 		"--json",
 		"--",
 		selfExe, absPath,

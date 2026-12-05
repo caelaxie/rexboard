@@ -28,7 +28,7 @@ var PaletteColors = [6]string{
 	"#9c36b5",
 }
 
-var PaletteFillColors = [6]string{
+var paletteFillColors = [6]string{
 	"#dee2e6",
 	"#ffc9c9",
 	"#b2f2bb",
@@ -40,7 +40,7 @@ var PaletteFillColors = [6]string{
 func FillColorForStroke(stroke string) string {
 	for i, sc := range PaletteColors {
 		if strings.EqualFold(stroke, sc) {
-			return PaletteFillColors[i]
+			return paletteFillColors[i]
 		}
 	}
 	return stroke
@@ -55,8 +55,7 @@ type Theme struct {
 	IsDark   bool
 }
 
-// LightTheme and DarkTheme mirror Rex's Merino Light and Merino Dark terminal
-// themes so the board matches the panes around it.
+// LightTheme mirrors Rex's Merino Light terminal theme.
 func LightTheme() Theme {
 	return Theme{
 		Paper:    color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff},
@@ -68,7 +67,7 @@ func LightTheme() Theme {
 	}
 }
 
-func DarkTheme() Theme {
+func darkTheme() Theme {
 	return Theme{
 		Paper:    color.RGBA{R: 0x0d, G: 0x11, B: 0x17, A: 0xff},
 		Ink:      color.RGBA{R: 0xe6, G: 0xed, B: 0xf3, A: 0xff},
@@ -82,7 +81,7 @@ func DarkTheme() Theme {
 func ThemeFromBackground(r, g, b uint8) Theme {
 	lum := (0.2126*float64(r) + 0.7152*float64(g) + 0.0722*float64(b)) / 255.0
 	if lum < 0.5 {
-		t := DarkTheme()
+		t := darkTheme()
 		t.Paper = color.RGBA{R: r, G: g, B: b, A: 0xff}
 		return t
 	}
@@ -112,7 +111,7 @@ func parseHexChannel(s string) (uint8, bool) {
 	return 0, false
 }
 
-func ParseHexColor(css string) (uint8, uint8, uint8, bool) {
+func parseHexColor(css string) (uint8, uint8, uint8, bool) {
 	s := strings.TrimSpace(css)
 	if !strings.HasPrefix(s, "#") {
 		return 0, 0, 0, false
@@ -139,7 +138,7 @@ func shadeColor(css string, theme Theme, isFill bool, opacity float64) (color.RG
 	if s == "" || s == "transparent" {
 		return color.RGBA{}, false
 	}
-	r, g, b, ok := ParseHexColor(s)
+	r, g, b, ok := parseHexColor(s)
 	if !ok {
 		return withAlpha(theme.Ink, opacity), true
 	}
@@ -191,7 +190,7 @@ func DefaultView() View {
 	return View{X: 0, Y: 0, Zoom: 1.0}
 }
 
-func (v View) ToScreen(p board.Point) board.Point {
+func (v View) toScreen(p board.Point) board.Point {
 	z := v.Zoom
 	if z <= 0 {
 		z = 1.0
@@ -222,7 +221,7 @@ func (v View) VisibleWorld(widthPx, heightPx int) board.Rect {
 type Handle int
 
 const (
-	HandleNone Handle = iota
+	handleNone Handle = iota
 	HandleNW
 	HandleN
 	HandleNE
@@ -389,18 +388,18 @@ func (r *CanvasRenderer) drawElement(b board.Board, el *board.Element, view View
 		dc.SetLineWidth(lineW)
 		applyDash(dc, el.StrokeStyle, lineW)
 		if len(pts) == 1 {
-			sp := view.ToScreen(pts[0])
+			sp := view.toScreen(pts[0])
 			dc.DrawCircle(sp.X, sp.Y, max(1.5, lineW*0.6))
 			dc.Fill()
 		} else {
-			sp0 := view.ToScreen(pts[0])
+			sp0 := view.toScreen(pts[0])
 			dc.MoveTo(sp0.X, sp0.Y)
 			for i := 1; i+1 < len(pts); i++ {
-				a := view.ToScreen(pts[i])
-				pt := view.ToScreen(pts[i+1])
+				a := view.toScreen(pts[i])
+				pt := view.toScreen(pts[i+1])
 				dc.QuadraticTo(a.X, a.Y, (a.X+pt.X)/2, (a.Y+pt.Y)/2)
 			}
-			last := view.ToScreen(pts[len(pts)-1])
+			last := view.toScreen(pts[len(pts)-1])
 			dc.LineTo(last.X, last.Y)
 			dc.Stroke()
 		}
@@ -432,7 +431,7 @@ func (r *CanvasRenderer) drawElement(b board.Board, el *board.Element, view View
 		dc.SetLineWidth(max(1.0, 1.5*zoom))
 		dc.SetDash(max(4.0, 6.0*zoom), max(3.0, 5.0*zoom))
 		for i, p := range poly {
-			sp := view.ToScreen(p)
+			sp := view.toScreen(p)
 			if i == 0 {
 				dc.MoveTo(sp.X, sp.Y)
 			} else {
@@ -491,7 +490,7 @@ func (r *CanvasRenderer) fillPolygon(poly []board.Point, el *board.Element, view
 	switch el.FillStyle {
 	case "solid":
 		for i, p := range poly {
-			sp := view.ToScreen(p)
+			sp := view.toScreen(p)
 			if i == 0 {
 				dc.MoveTo(sp.X, sp.Y)
 			} else {
@@ -561,10 +560,10 @@ func addWobblyPath(dc *gg.Context, pts []board.Point, view View, rng *wobbleRNG,
 		return
 	}
 	if !bowedSegments || rough <= 0 {
-		sp0 := view.ToScreen(pts[0])
+		sp0 := view.toScreen(pts[0])
 		dc.MoveTo(sp0.X, sp0.Y)
 		for _, p := range pts[1:] {
-			sp := view.ToScreen(p)
+			sp := view.toScreen(p)
 			dc.LineTo(sp.X, sp.Y)
 		}
 		return
@@ -589,9 +588,9 @@ func addBowedSegment(dc *gg.Context, a, b board.Point, view View, rng *wobbleRNG
 		X: (a.X+b.X)/2 + nx*off,
 		Y: (a.Y+b.Y)/2 + ny*off,
 	}
-	sa := view.ToScreen(ja)
-	sc := view.ToScreen(ctrl)
-	sb := view.ToScreen(jb)
+	sa := view.toScreen(ja)
+	sc := view.toScreen(ctrl)
+	sb := view.toScreen(jb)
 	dc.MoveTo(sa.X, sa.Y)
 	dc.QuadraticTo(sc.X, sc.Y, sb.X, sb.Y)
 }
@@ -619,7 +618,7 @@ func (r *CanvasRenderer) drawArrowheads(el *board.Element, pts []board.Point, co
 		case "triangle", "triangle_outline":
 			p1 := along(back+0.42, size)
 			p2 := along(back-0.42, size)
-			st, s1, s2 := view.ToScreen(tip), view.ToScreen(p1), view.ToScreen(p2)
+			st, s1, s2 := view.toScreen(tip), view.toScreen(p1), view.toScreen(p2)
 			dc.MoveTo(st.X, st.Y)
 			dc.LineTo(s1.X, s1.Y)
 			dc.LineTo(s2.X, s2.Y)
@@ -631,7 +630,7 @@ func (r *CanvasRenderer) drawArrowheads(el *board.Element, pts []board.Point, co
 			}
 		case "dot", "circle", "circle_outline":
 			rad := size * 0.28
-			c := view.ToScreen(along(back, rad))
+			c := view.toScreen(along(back, rad))
 			dc.DrawCircle(c.X, c.Y, max(2.0, rad*view.Zoom))
 			if kind == "circle_outline" {
 				dc.Stroke()
@@ -673,8 +672,8 @@ func (r *CanvasRenderer) drawStandaloneText(el *board.Element, text string, view
 	if screenFS < 4 {
 		return
 	}
-	pos := view.ToScreen(board.Point{X: el.X, Y: el.Y})
-	c := view.ToScreen(el.Center())
+	pos := view.toScreen(board.Point{X: el.X, Y: el.Y})
+	c := view.toScreen(el.Center())
 	r.drawLines(strings.Split(text, "\n"), pos.X, pos.Y, screenFS, col, false, c, el.Angle)
 }
 
@@ -694,7 +693,7 @@ func (r *CanvasRenderer) drawCenteredTextInShape(shape *board.Element, text stri
 	if screenFS < 4 {
 		return
 	}
-	c := view.ToScreen(shape.Center())
+	c := view.toScreen(shape.Center())
 	r.drawLines(strings.Split(text, "\n"), c.X, c.Y, screenFS, col, true, c, shape.Angle)
 }
 
@@ -740,8 +739,8 @@ func (r *CanvasRenderer) drawOverlay(b board.Board, view View, theme Theme, over
 			continue
 		}
 		bounds := el.Bounds().Grow(4.0 / max(view.Zoom, 0.1))
-		tl := view.ToScreen(board.Point{X: bounds.X0, Y: bounds.Y0})
-		br := view.ToScreen(board.Point{X: bounds.X1, Y: bounds.Y1})
+		tl := view.toScreen(board.Point{X: bounds.X0, Y: bounds.Y0})
+		br := view.toScreen(board.Point{X: bounds.X1, Y: bounds.Y1})
 		dc.SetRGBA255(int(acc.R), int(acc.G), int(acc.B), 210)
 		dc.SetLineWidth(1.5)
 		dc.SetDash(5, 4)
@@ -755,7 +754,7 @@ func (r *CanvasRenderer) drawOverlay(b board.Board, view View, theme Theme, over
 			el := &b.Elements[idx]
 			bounds := el.Bounds()
 			for _, h := range ResizeHandles(bounds) {
-				sp := view.ToScreen(h.Point)
+				sp := view.toScreen(h.Point)
 				const hs = 7.0
 				dc.SetRGBA255(int(theme.Paper.R), int(theme.Paper.G), int(theme.Paper.B), 255)
 				dc.DrawRectangle(sp.X-hs/2, sp.Y-hs/2, hs, hs)
@@ -769,8 +768,8 @@ func (r *CanvasRenderer) drawOverlay(b board.Board, view View, theme Theme, over
 	}
 
 	if overlay.Marquee != nil {
-		tl := view.ToScreen(board.Point{X: overlay.Marquee.X0, Y: overlay.Marquee.Y0})
-		br := view.ToScreen(board.Point{X: overlay.Marquee.X1, Y: overlay.Marquee.Y1})
+		tl := view.toScreen(board.Point{X: overlay.Marquee.X0, Y: overlay.Marquee.Y0})
+		br := view.toScreen(board.Point{X: overlay.Marquee.X1, Y: overlay.Marquee.Y1})
 		w, h := br.X-tl.X, br.Y-tl.Y
 		dc.SetRGBA255(int(acc.R), int(acc.G), int(acc.B), 38)
 		dc.DrawRectangle(tl.X, tl.Y, w, h)
@@ -853,7 +852,7 @@ func fillRGBA(img *image.RGBA, c color.RGBA) {
 	}
 }
 
-func RenderExportImage(b board.Board) *image.RGBA {
+func renderExportImage(b board.Board) *image.RGBA {
 	bounds, ok := b.Bounds()
 	const margin = 40.0
 	var renderer CanvasRenderer
@@ -878,7 +877,7 @@ func RenderExportImage(b board.Board) *image.RGBA {
 }
 
 func ExportPNG(b board.Board, outPath string) error {
-	img := RenderExportImage(b)
+	img := renderExportImage(b)
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
 		return fmt.Errorf("encode png: %w", err)
