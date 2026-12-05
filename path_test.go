@@ -12,7 +12,6 @@ func TestDefaultPathForRepoLinkedWorktreeAndOutsideGit(t *testing.T) {
 	root := t.TempDir()
 	fakeHome := filepath.Join(root, "home")
 
-	// 1. Outside git.
 	scratchDir := filepath.Join(root, "outside", "notes-dir")
 	if err := os.MkdirAll(scratchDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
@@ -26,7 +25,6 @@ func TestDefaultPathForRepoLinkedWorktreeAndOutsideGit(t *testing.T) {
 		t.Fatalf("outside git path = %q, want %q", gotOutside, wantOutside)
 	}
 
-	// 2. Normal git repository (and nested directory inside it).
 	repoDir := filepath.Join(root, "my-service")
 	if err := os.MkdirAll(filepath.Join(repoDir, "cmd", "api"), 0o755); err != nil {
 		t.Fatalf("MkdirAll repo: %v", err)
@@ -47,7 +45,6 @@ func TestDefaultPathForRepoLinkedWorktreeAndOutsideGit(t *testing.T) {
 		t.Fatalf("repo path = %q, want %q", gotRepo, wantRepo)
 	}
 
-	// 3. Linked git worktree.
 	wtDir := filepath.Join(root, "worktrees", "fix-auth")
 	runGit(t, repoDir, "worktree", "add", "-b", "rexade/fix-auth", wtDir)
 

@@ -815,8 +815,9 @@ func (a *App) applyColorIndex(idx int) bool {
 				el.StrokeColor = col
 				changed = true
 			}
-			if el.BackgroundColor != "" && el.BackgroundColor != "transparent" && el.BackgroundColor != col {
-				el.BackgroundColor = col
+			fillCol := FillColorForStroke(col)
+			if el.BackgroundColor != "" && el.BackgroundColor != "transparent" && el.BackgroundColor != fillCol {
+				el.BackgroundColor = fillCol
 				changed = true
 			}
 		}
@@ -876,7 +877,7 @@ func (a *App) cycleFill() bool {
 			if col == "" {
 				col = a.ActiveColor
 			}
-			el.BackgroundColor = col
+			el.BackgroundColor = FillColorForStroke(col)
 			el.FillStyle = targetMode
 		}
 		changed = true
@@ -1084,7 +1085,6 @@ func (a *App) handleWheel(ev EventMouse) bool {
 }
 
 func (a *App) handleMousePress(ev EventMouse) bool {
-	// Ignore clicks on the bottom status bar row.
 	if ev.Row >= a.Rows {
 		return false
 	}
@@ -1133,7 +1133,6 @@ func (a *App) handleMousePress(ev EventMouse) bool {
 			}
 		}
 
-		// Check resize handles on single selection first.
 		if singleID := a.SingleSelectedID(); singleID != "" {
 			if sIdx := a.Board.FindIndex(singleID); sIdx >= 0 {
 				el := a.Board.Elements[sIdx]
@@ -1215,7 +1214,7 @@ func (a *App) handleMousePress(ev EventMouse) bool {
 		elemType := toolElementType(a.Tool)
 		el := NewElement(elemType, world.X, world.Y, a.ActiveColor)
 		if el.IsAttachableShape() && a.ActiveFill != "" {
-			el.BackgroundColor = a.ActiveColor
+			el.BackgroundColor = FillColorForStroke(a.ActiveColor)
 			el.FillStyle = a.ActiveFill
 		}
 
@@ -1301,7 +1300,6 @@ func (a *App) handleMouseDrag(ev EventMouse) bool {
 		for shapeID := range movedShapes {
 			a.Board.RecenterLabel(shapeID)
 		}
-		// Update unselected bound arrows attached to moved shapes.
 		if len(movedShapes) > 0 {
 			for i := range a.Board.Elements {
 				el := &a.Board.Elements[i]
@@ -1413,7 +1411,6 @@ func (a *App) handleMouseRelease(ev EventMouse) bool {
 		if g.Moved {
 			a.pushUndo(g.PreBoard)
 			a.RedoStack = nil
-			// Re-snap any selected arrow dropped near an attachable shape.
 			for id := range a.Selected {
 				if idx := a.Board.FindIndex(id); idx >= 0 && a.Board.Elements[idx].Type == "arrow" {
 					a.Board.AttachArrowEnds(idx, 16.0/max(a.View.Zoom, 0.2))

@@ -17,12 +17,30 @@ import (
 )
 
 var PaletteColors = [6]string{
-	"#1e1e1e", // 1: default ink
-	"#e03131", // 2: red
-	"#2f9e44", // 3: green
-	"#1971c2", // 4: blue
-	"#f08c00", // 5: amber
-	"#9c36b5", // 6: purple
+	"#1e1e1e",
+	"#e03131",
+	"#2f9e44",
+	"#1971c2",
+	"#f08c00",
+	"#9c36b5",
+}
+
+var PaletteFillColors = [6]string{
+	"#dee2e6",
+	"#ffc9c9",
+	"#b2f2bb",
+	"#a5d8ff",
+	"#ffec99",
+	"#eebefa",
+}
+
+func FillColorForStroke(stroke string) string {
+	for i, sc := range PaletteColors {
+		if strings.EqualFold(stroke, sc) {
+			return PaletteFillColors[i]
+		}
+	}
+	return stroke
 }
 
 type Theme struct {
@@ -85,7 +103,6 @@ func shadeColor(css string, theme Theme, isFill bool, opacity float64) (color.RG
 		minC := min(rf, min(gf, bf))
 		l := (maxC + minC) / 2.0
 		if isFill && l > 0.65 {
-			// Tame bright pastel fills on dark paper while preserving hue.
 			scale := 0.42 / l
 			r = uint8(min(255, math.Round(rf*scale*255)))
 			g = uint8(min(255, math.Round(gf*scale*255)))
@@ -352,7 +369,6 @@ func (r *CanvasRenderer) drawElement(board Board, el *Element, view View, theme 
 		r.drawStandaloneText(el, text, view, theme)
 
 	default:
-		// Unknown element types are drawn as a dashed outline of their bounding box.
 		poly := el.WorldPolygon()
 		strokeCol, ok := shadeColor(el.StrokeColor, theme, false, opacity)
 		if !ok {
@@ -379,15 +395,23 @@ func shapeWorldOutline(el *Element, rng *wobbleRNG, rough float64) []Point {
 		f := el.Frame()
 		rx, ry := f.Width()/2, f.Height()/2
 		cx, cy := f.X0+rx, f.Y0+ry
-		const steps = 36
+		const steps = 48
 		pts := make([]Point, steps+1)
-		jitterAmp := min(max(rx, ry)*0.025, 2.5) * rough
+		amp := min(max(rx, ry)*0.018, 2.2) * rough
+		p1 := rng.next() * math.Pi
+		p2 := rng.next() * math.Pi
+		p3 := rng.next() * math.Pi
+		a1 := rng.next() * amp
+		a2 := rng.next() * amp * 0.65
+		a3 := rng.next() * amp * 0.35
 		c := el.Center()
 		for i := 0; i < steps; i++ {
 			a := float64(i) / steps * 2 * math.Pi
-			jx := rng.next() * jitterAmp
-			jy := rng.next() * jitterAmp
-			p := Point{X: cx + rx*math.Cos(a) + jx, Y: cy + ry*math.Sin(a) + jy}
+			dr := a1*math.Cos(a+p1) + a2*math.Cos(2*a+p2) + a3*math.Cos(3*a+p3)
+			p := Point{
+				X: cx + (rx+dr)*math.Cos(a),
+				Y: cy + (ry+dr)*math.Sin(a),
+			}
 			if el.Angle != 0 {
 				p = p.Rotate(c, el.Angle)
 			}
@@ -424,7 +448,6 @@ func (r *CanvasRenderer) fillPolygon(poly []Point, el *Element, view View, theme
 		dc.Fill()
 
 	default:
-		// Hachure (and cross-hatch with a second perpendicular pass).
 		gap := max(7.0, el.StrokeWidth*4.0)
 		dc.SetLineWidth(max(1.0, lineW*0.65))
 		dc.SetDash()
@@ -456,7 +479,6 @@ func addHachureSegments(dc *gg.Context, poly []Point, angle, gap float64, view V
 	if maxY-minY <= 0 {
 		return
 	}
-	// Cap total scanlines so huge shapes stay fast.
 	if (maxY-minY)/gap > 160 {
 		gap = (maxY - minY) / 160.0
 	}

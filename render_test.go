@@ -161,7 +161,6 @@ func BenchmarkRender1600x900(b *testing.B) {
 		Selected:         map[string]bool{"box1": true},
 		SingleSelectedID: "box1",
 	}
-	// Warm up font cache and buffers.
 	renderer.Render(board, view, theme, 1600, 900, overlay)
 
 	b.ResetTimer()
@@ -189,7 +188,7 @@ func TestKittyPresenterAlternatesImageIDsAndChunksZlibRGBA(t *testing.T) {
 
 	s1 := frame1.String()
 
-	if !bytes.HasPrefix(frame1.Bytes(), []byte("\x1b[?2026h\x1b[H\x1b_Ga=T,f=32,o=z,s=320,v=200,i=1,c=80,r=23,C=1,q=2,")) {
+	if !bytes.HasPrefix(frame1.Bytes(), []byte("\x1b[?2026h\x1b[2J\x1b[H\x1b_Ga=T,f=32,o=z,s=320,v=200,i=1,c=80,r=23,C=1,q=2,")) {
 		t.Fatalf("frame 1 missing expected kitty header: %q", s1[:min(len(s1), 96)])
 	}
 	if !bytes.HasSuffix(frame1.Bytes(), []byte("\x1b[24;1H\x1b[2Kstatus one\x1b[?2026l")) {
@@ -219,6 +218,33 @@ func BenchmarkKittyPresent1600x900(b *testing.B) {
 		sink.Reset()
 		if err := presenter.Present(&sink, img, 200, 57, "status"); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkFullFrame1600x900(b *testing.B) {
+	board := sampleBoardForRender()
+	var renderer CanvasRenderer
+	var presenter KittyPresenter
+	theme := DarkTheme()
+	view := DefaultView()
+	overlay := RenderOverlay{
+		Selected:         map[string]bool{"box1": true},
+		SingleSelectedID: "box1",
+	}
+	var sink bytes.Buffer
+	img := renderer.Render(board, view, theme, 1600, 900, overlay)
+	_ = presenter.Present(&sink, img, 200, 57, " [select] status")
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		sink.Reset()
+		img := renderer.Render(board, view, theme, 1600, 900, overlay)
+		if err := presenter.Present(&sink, img, 200, 57, " [select] status"); err != nil {
+			b.Fatal(err)
+		}
+		if sink.Len() == 0 {
+			b.Fatal("empty frame")
 		}
 	}
 }

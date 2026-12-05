@@ -138,7 +138,6 @@ func (p *InputParser) FlushEscape() []InputEvent {
 		p.buf = p.buf[:0]
 		return []InputEvent{EventKey{Kind: KeyEsc}}
 	}
-	// Incomplete sequence timed out: emit Esc for the leading byte and parse the rest.
 	p.buf = p.buf[1:]
 	events = append(events, EventKey{Kind: KeyEsc})
 	events = append(events, p.parseAvailable()...)
@@ -164,10 +163,9 @@ func (p *InputParser) parseAvailable() []InputEvent {
 				events = append(events, EventPaste{Text: text})
 				continue
 			}
-			// Keep up to len(pasteEndSeq)-1 trailing bytes in p.buf in case pasteEndSeq spans reads.
-			keep := len(pasteEndSeq) - 1
-			if len(p.buf) > keep {
-				take := len(p.buf) - keep
+			maxSplitTerminatorBytes := len(pasteEndSeq) - 1
+			if len(p.buf) > maxSplitTerminatorBytes {
+				take := len(p.buf) - maxSplitTerminatorBytes
 				p.pasteBuf = append(p.pasteBuf, p.buf[:take]...)
 				p.buf = append(p.buf[:0], p.buf[take:]...)
 			}
@@ -238,7 +236,6 @@ func (p *InputParser) parseAvailable() []InputEvent {
 				continue
 			}
 
-			// Alt + rune or Alt + control char.
 			if !utf8.FullRune(p.buf[1:]) {
 				return events
 			}
@@ -280,7 +277,6 @@ func (p *InputParser) parseAvailable() []InputEvent {
 }
 
 func parseCSI(buf []byte) (ev InputEvent, consumed int, wait bool) {
-	// buf starts with "\x1b["
 	i := 2
 	for i < len(buf) && buf[i] >= 0x20 && buf[i] <= 0x3f {
 		i++
@@ -298,13 +294,11 @@ func parseCSI(buf []byte) (ev InputEvent, consumed int, wait bool) {
 	}
 	params := string(buf[2:i])
 
-	// SGR mouse: \x1b[<Cb;Cx;CyM or m
 	if strings.HasPrefix(params, "<") && (final == 'M' || final == 'm') {
 		ev := parseSGRMouse(params[1:], final)
 		return ev, consumed, false
 	}
 
-	// Cell pixel size reply: \x1b[6;height;widtht
 	if final == 't' && strings.HasPrefix(params, "6;") {
 		parts := strings.Split(params, ";")
 		if len(parts) >= 3 {
@@ -469,7 +463,6 @@ func parseSGRMouse(params string, final byte) InputEvent {
 }
 
 func parseStringSeq(buf []byte) (ev InputEvent, consumed int, wait bool) {
-	// buf starts with \x1b] (OSC) or \x1b_ (APC)
 	kind := buf[1]
 	for i := 2; i < len(buf); i++ {
 		if buf[i] == 0x07 {

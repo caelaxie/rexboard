@@ -263,7 +263,6 @@ func TestBoundArrowsFollowMovedAndResizedShapes(t *testing.T) {
 		t.Fatalf("boxB boundElements missing arrow: %+v", board.Elements[1].BoundElements)
 	}
 
-	// Move boxB down and right; arrow end must follow boxB while start stays near boxA.
 	board.Elements[1].X += 100
 	board.Elements[1].Y += 120
 	board.FollowBoundArrows(map[string]bool{"boxB": true})
@@ -276,7 +275,6 @@ func TestBoundArrowsFollowMovedAndResizedShapes(t *testing.T) {
 		t.Fatalf("arrow end did not follow moved boxB: %+v", ptsAfterMove[1])
 	}
 
-	// Resize boxA wider; arrow start must move with boxA's right edge.
 	oldStartX := ptsAfterMove[0].X
 	board.Elements[0].Width = 180
 	board.FollowBoundArrows(map[string]bool{"boxA": true})

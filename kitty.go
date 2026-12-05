@@ -17,12 +17,14 @@ const (
 )
 
 type KittyPresenter struct {
-	nextID int
-	prevID int
-	zbuf   bytes.Buffer
-	zw     *zlib.Writer
-	b64    []byte
-	out    bytes.Buffer
+	nextID   int
+	prevID   int
+	lastCols int
+	lastRows int
+	zbuf     bytes.Buffer
+	zw       *zlib.Writer
+	b64      []byte
+	out      bytes.Buffer
 }
 
 func (p *KittyPresenter) Present(w io.Writer, img *image.RGBA, cols, totalRows int, statusANSI string) error {
@@ -81,7 +83,13 @@ func (p *KittyPresenter) Present(w io.Writer, img *image.RGBA, cols, totalRows i
 
 	p.out.Reset()
 	p.out.Grow(encLen + 512 + len(statusANSI))
-	p.out.WriteString("\x1b[?2026h\x1b[H")
+	if p.lastCols != cols || p.lastRows != totalRows {
+		p.out.WriteString("\x1b[?2026h\x1b[2J\x1b[H")
+		p.lastCols = cols
+		p.lastRows = totalRows
+	} else {
+		p.out.WriteString("\x1b[?2026h\x1b[H")
+	}
 
 	payload := p.b64
 	first := true

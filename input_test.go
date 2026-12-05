@@ -9,8 +9,6 @@ import (
 func TestInputParserDecodesSGRMouseEventsAndModifiers(t *testing.T) {
 	var p InputParser
 
-	// Left press at (12, 5), left drag with Shift (4) at (20, 8), left release at (20, 8),
-	// Ctrl+Alt wheel up (64 | 16 | 8 = 88) at (15, 10), and motion with no button (35) at (9, 9).
 	stream := "\x1b[<0;12;5M" +
 		"\x1b[<36;20;8M" +
 		"\x1b[<0;20;8m" +
@@ -33,7 +31,6 @@ func TestInputParserDecodesSGRMouseEventsAndModifiers(t *testing.T) {
 func TestInputParserDecodesKeysEscapeTimeoutAndBracketedPaste(t *testing.T) {
 	var p InputParser
 
-	// Printable ASCII + UTF-8, Enter, Backspace, Tab, Delete, Arrow keys, Ctrl+Z, Ctrl+C.
 	keys := "r画\r\x7f\t\x1b[3~\x1b[A\x1b[D\x1a\x03"
 	got := p.Feed([]byte(keys))
 	want := []InputEvent{
@@ -52,7 +49,6 @@ func TestInputParserDecodesKeysEscapeTimeoutAndBracketedPaste(t *testing.T) {
 		t.Fatalf("key events =\n%#v\nwant:\n%#v", got, want)
 	}
 
-	// Lone Esc waits until FlushEscape is called on timeout.
 	if evs := p.Feed([]byte{0x1b}); len(evs) != 0 || !p.HasPendingEscape() {
 		t.Fatalf("lone Esc should wait for timeout: evs=%v pending=%v", evs, p.HasPendingEscape())
 	}
@@ -61,7 +57,6 @@ func TestInputParserDecodesKeysEscapeTimeoutAndBracketedPaste(t *testing.T) {
 		t.Fatalf("FlushEscape = %#v, want [KeyEsc]", flushed)
 	}
 
-	// Bracketed paste arriving across chunk boundaries, plus OSC 11 background reply.
 	if evs := p.Feed([]byte("\x1b]11;rgb:1e1e/2020/2424\x1b\\\x1b[200~first line\nsec")); len(evs) != 1 {
 		t.Fatalf("expected OSC 11 event while paste still open, got %#v", evs)
 	} else if bg, ok := evs[0].(EventBackground); !ok || bg.R != 0x1e || bg.G != 0x20 || bg.B != 0x24 {

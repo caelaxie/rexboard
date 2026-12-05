@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -21,7 +22,7 @@ func RunTUI(absPath string, agentBlock string) error {
 		return errors.New("rexboard interactive mode requires a TTY (use `rexboard open` or `rexboard export`)")
 	}
 
-	if err := os.MkdirAll(dirOf(absPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
 		return fmt.Errorf("create board directory: %w", err)
 	}
 	board, err := LoadBoard(absPath)
@@ -66,7 +67,6 @@ func RunTUI(absPath string, agentBlock string) error {
 	cols, rows, wpx, hpx := queryTerminalGeometry(int(os.Stdout.Fd()))
 	app.HandleEvent(EventResize{Cols: cols, Rows: rows, WidthPx: wpx, HeightPx: hpx})
 
-	// If existing elements sit completely outside the initial viewport, fit them into view.
 	if app.Board.ActiveCount() > 0 {
 		cw, ch := app.CanvasPixelSize()
 		vis := app.View.VisibleWorld(cw, ch)
@@ -242,16 +242,4 @@ func sanitizeOSC(s string) string {
 		}
 	}
 	return string(out)
-}
-
-func dirOf(p string) string {
-	for i := len(p) - 1; i >= 0; i-- {
-		if p[i] == '/' {
-			if i == 0 {
-				return "/"
-			}
-			return p[:i]
-		}
-	}
-	return "."
 }

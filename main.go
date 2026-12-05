@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -81,7 +82,7 @@ func cmdOpen(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dirOf(absPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
 		return err
 	}
 	selfExe, err := os.Executable()

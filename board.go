@@ -180,8 +180,8 @@ func NewElement(elemType string, x, y float64, strokeColor string) Element {
 		FillStyle:       "solid",
 		StrokeWidth:     2,
 		StrokeStyle:     "solid",
-		Seed:     randomSeed(),
-		GroupIDs: []string{},
+		Seed:            randomSeed(),
+		GroupIDs:        []string{},
 		raw: map[string]json.RawMessage{
 			"versionNonce": json.RawMessage(fmt.Sprintf("%d", randomSeed())),
 			"updated":      json.RawMessage(fmt.Sprintf("%d", time.Now().UnixMilli())),
@@ -1146,7 +1146,6 @@ func (b *Board) FollowBoundArrows(movedShapeIDs map[string]bool) {
 		if !startMoved && !endMoved {
 			continue
 		}
-		// If both the arrow itself and every bound shape moved together, simple translation already kept it aligned unless only one end moved.
 		if movedShapeIDs[el.ID] {
 			bothBoundAndMoved := (el.StartBinding == nil || startMoved) && (el.EndBinding == nil || endMoved)
 			if bothBoundAndMoved {

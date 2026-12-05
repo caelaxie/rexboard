@@ -61,13 +61,11 @@ func TestSelectAgentBlockFiltersShellsEditorsAndRexboard(t *testing.T) {
 		t.Fatalf("expected single agent block:agent1, got ok=%v block=%+v status=%q", ok, got, status)
 	}
 
-	// Zero agents -> clipboard fallback with count.
 	_, status, ok = SelectAgentBlock(blocks[:4], "block:self", "")
 	if ok || !strings.Contains(status, "0 agent panes") {
 		t.Fatalf("expected 0 agent status, got ok=%v status=%q", ok, status)
 	}
 
-	// Multiple agents -> ambiguity fallback unless --agent disambiguates.
 	multi := append(blocks, RexPlacedBlock{BlockID: "block:agent2", Label: "droid", FgName: "droid"})
 	_, status, ok = SelectAgentBlock(multi, "block:self", "")
 	if ok || !strings.Contains(status, "2 agent panes") {
