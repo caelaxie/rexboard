@@ -11,6 +11,7 @@ import (
 	"github.com/caelaxie/rexboard/internal/agent"
 	"github.com/caelaxie/rexboard/internal/board"
 	"github.com/caelaxie/rexboard/internal/render"
+	"github.com/caelaxie/rexboard/internal/skill"
 	"github.com/caelaxie/rexboard/internal/tui"
 )
 
@@ -20,6 +21,8 @@ const usageText = `Usage:
   rexboard open [FILE]              Open board in a Rex split to the right
   rexboard export FILE OUT.png      Render board to a light-paper PNG
   rexboard guide                    Print how a coding agent reads and edits the board
+  rexboard skill install [--force]  Install the rexboard skill for coding agents
+  rexboard skill uninstall          Remove the rexboard skill
 `
 
 func main() {
@@ -43,6 +46,8 @@ func runCLI(args []string) error {
 			return cmdExport(args[1:])
 		case "guide":
 			return cmdGuide(args[1:])
+		case "skill":
+			return cmdSkill(args[1:])
 		}
 	}
 	return cmdInteractive(args)
@@ -109,6 +114,40 @@ func cmdGuide(args []string) error {
 		return errors.New("usage: rexboard guide")
 	}
 	fmt.Print(agent.Guide())
+	return nil
+}
+
+func cmdSkill(args []string) error {
+	const usage = "usage: rexboard skill install [--force] | rexboard skill uninstall"
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	dirs := skill.Dirs(home, os.Getenv)
+	var report []string
+	switch {
+	case args[0] == "install" && len(args) == 1:
+		report = skill.Install(dirs, false)
+	case args[0] == "install" && len(args) == 2 && args[1] == "--force":
+		report = skill.Install(dirs, true)
+	case args[0] == "uninstall" && len(args) == 1:
+		report = skill.Uninstall(dirs)
+	default:
+		return errors.New(usage)
+	}
+	incomplete := false
+	for _, line := range report {
+		fmt.Println(line)
+		if strings.HasPrefix(line, "failed: ") || (args[0] == "install" && strings.HasPrefix(line, "skipped: ")) {
+			incomplete = true
+		}
+	}
+	if incomplete {
+		return fmt.Errorf("skill %s did not finish", args[0])
+	}
 	return nil
 }
 
